@@ -42,11 +42,11 @@ jobs:
           echo "Version code: $VERSION_CODE"
           echo "Version name: $VERSION_NAME"
           test "$APP_ID" = "com.ryoo.easyhealth"
-          test "$VERSION_CODE" = "36"
-          test "$VERSION_NAME" = "1.36"
+          test "$VERSION_CODE" = "60"
+          test "$VERSION_NAME" = "1.60"
       - name: Package APK and installation guide
         run: |
-          APP_VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build/gradle.kts | head -n 1)"
+          APP_VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           test -n "$APP_VERSION"
           mkdir -p "Easy-Health-$APP_VERSION"
           cp app/build/outputs/apk/debug/app-debug.apk "Easy-Health-$APP_VERSION/Easy-Health-$APP_VERSION.apk"
