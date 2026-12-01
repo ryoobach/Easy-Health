@@ -2,6 +2,10 @@ name: Android APK
 on:
   push:
     branches: [ "main" ]
+    paths-ignore:
+      - "*.md"
+      - "**/*.md"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +23,12 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: easy-health-debug-signing-key-v1
+      - name: Require the established signing key
+        if: steps.android-signing-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "ERROR: The established Easy Health signing key was not restored."
+          echo "A new key would prevent an in-place update, so no replacement key will be generated."
+          exit 1
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
