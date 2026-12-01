@@ -1,5 +1,7 @@
 package com.ryoo.easyhealth
 
+// v1.60 test-build trigger: shared time-weighted glucose estimate.
+
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
