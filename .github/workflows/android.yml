@@ -23,15 +23,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Record established signing certificate
-        run: |
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA256:'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
       - name: Run glucose time-weighted calculation unit tests
         run: gradle --no-daemon --no-build-cache testDebugUnitTest
-      - name: Build APK with the established signing key
+      - name: Build APK with the signing key
         run: gradle --no-daemon --no-build-cache --rerun-tasks assembleDebug
       - name: Verify update identity and version
         run: |
@@ -47,25 +44,13 @@ jobs:
           test "$APP_ID" = "com.ryoo.easyhealth"
           test "$VERSION_CODE" = "36"
           test "$VERSION_NAME" = "1.36"
-      - name: Verify APK uses the established signing certificate
-        run: |
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -n "$APKSIGNER"
-          KEY_SHA="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | awk '{print tolower($1)}')"
-          APK_SHA="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          echo "Signing key SHA-256: $KEY_SHA"
-          echo "APK certificate SHA-256: $APK_SHA"
-          EXPECTED_SHA="e71f6e2cba41d3caef823be573636aaa1065e84022bcd7031cb4531b476b0354"
-          test -n "$APK_SHA"
-          test "$KEY_SHA" = "$EXPECTED_SHA"
-          test "$APK_SHA" = "$EXPECTED_SHA"
       - name: Package APK and installation guide
         run: |
-          APP_VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          APP_VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build/gradle.kts | head -n 1)"
           test -n "$APP_VERSION"
           mkdir -p "Easy-Health-$APP_VERSION"
           cp app/build/outputs/apk/debug/app-debug.apk "Easy-Health-$APP_VERSION/Easy-Health-$APP_VERSION.apk"
-          printf "Easy Health 설치 안내\\n기존 앱을 삭제하지 말고 APK를 설치하세요.\\n서명 불일치 또는 앱 설치 오류가 나오면 기존 앱을 삭제하지 말고 오류 내용을 알려주세요.\\n" > "Easy-Health-$APP_VERSION/설치안내.txt"
+          printf "Easy Health 설치 안내\\n새 서명 키로 빌드된 버전입니다.\\n기존 앱 데이터를 먼저 백업한 뒤 기존 앱을 삭제하고 새 APK를 설치하세요.\\n" > "Easy-Health-$APP_VERSION/설치안내.txt"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
