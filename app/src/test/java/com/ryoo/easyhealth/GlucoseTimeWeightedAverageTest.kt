@@ -26,8 +26,8 @@ class GlucoseTimeWeightedAverageTest {
         // 아침 공복(07:00) 100 mg/dL, 점심 식후(13:30) 160 mg/dL 패턴
         val records = buildList {
             for (day in 0 until 8) {
-                add(VitalRecord("혈당", "100", timestampAt(day, 7, 0), "Meter A"))
-                add(VitalRecord("혈당", "160", timestampAt(day, 13, 30), "Meter A"))
+                add(VitalRecord("혈당", "100", "mg/dL", timestampAt(day, 7, 0), "Meter A"))
+                add(VitalRecord("혈당", "160", "mg/dL", timestampAt(day, 13, 30), "Meter A"))
             }
         }
         val now = timestampAt(7, 14, 0)
@@ -44,7 +44,7 @@ class GlucoseTimeWeightedAverageTest {
         // 공복 혈당(07:00)만 100 mg/dL으로 측정한 경우 과소추정 방지를 위해 +22 보정 적용
         val records = buildList {
             for (day in 0 until 15) {
-                add(VitalRecord("혈당", "100", timestampAt(day, 7, 0), "Meter A"))
+                add(VitalRecord("혈당", "100", "mg/dL", timestampAt(day, 7, 0), "Meter A"))
             }
         }
         val now = timestampAt(14, 8, 0)
@@ -63,8 +63,8 @@ class GlucoseTimeWeightedAverageTest {
     fun longMeasurementGapAboveMaxGapIsExcludedFromCoveredMillis() {
         val records = buildList {
             for (day in 0 until 8) {
-                add(VitalRecord("혈당", "110", timestampAt(day, 7, 0), "Meter A"))
-                add(VitalRecord("혈당", "140", timestampAt(day, 9, 0), "Meter A"))
+                add(VitalRecord("혈당", "110", "mg/dL", timestampAt(day, 7, 0), "Meter A"))
+                add(VitalRecord("혈당", "140", "mg/dL", timestampAt(day, 9, 0), "Meter A"))
             }
         }
         val now = timestampAt(7, 10, 0)
@@ -85,10 +85,10 @@ class GlucoseTimeWeightedAverageTest {
             for (day in 0 until 8) {
                 val ts1 = timestampAt(day, 7, 0)
                 val ts2 = timestampAt(day, 9, 0)
-                add(VitalRecord("혈당", "90", ts1, "Meter A"))
-                add(VitalRecord("혈당", "110", ts1, "Meter B")) // 평균 100
-                add(VitalRecord("혈당", "150", ts2, "Meter A"))
-                add(VitalRecord("혈당", "170", ts2, "Meter B")) // 평균 160
+                add(VitalRecord("혈당", "90", "mg/dL", ts1, "Meter A"))
+                add(VitalRecord("혈당", "110", "mg/dL", ts1, "Meter B")) // 평균 100
+                add(VitalRecord("혈당", "150", "mg/dL", ts2, "Meter A"))
+                add(VitalRecord("혈당", "170", "mg/dL", ts2, "Meter B")) // 평균 160
             }
         }
         val now = timestampAt(7, 10, 0)
@@ -105,9 +105,9 @@ class GlucoseTimeWeightedAverageTest {
             for (day in 7 downTo 0) {
                 val ts1 = timestampAt(day, 7, 0)
                 val ts2 = timestampAt(day, 13, 30)
-                add(VitalRecord("혈당", "100", ts1, "Meter A"))
-                add(VitalRecord("혈당", "100", ts1, "Meter A")) // 동일 기기 중복
-                add(VitalRecord("혈당", "160", ts2, "Meter A"))
+                add(VitalRecord("혈당", "100", "mg/dL", ts1, "Meter A"))
+                add(VitalRecord("혈당", "100", "mg/dL", ts1, "Meter A")) // 동일 기기 중복
+                add(VitalRecord("혈당", "160", "mg/dL", ts2, "Meter A"))
             }
         }
         val now = timestampAt(7, 14, 0)
@@ -122,7 +122,7 @@ class GlucoseTimeWeightedAverageTest {
     fun insufficientMeasurementsOrSpanReturnsNull() {
         val base = timestampAt(0, 7, 0)
         val tooFew = (0 until 10).map { i ->
-            VitalRecord("혈당", "110", base + i * hourMillis, "Meter A")
+            VitalRecord("혈당", "110", "mg/dL", base + i * hourMillis, "Meter A")
         }
         assertNull(calculateTimeWeightedGlucoseEstimate(tooFew, base + 10 * hourMillis))
     }
