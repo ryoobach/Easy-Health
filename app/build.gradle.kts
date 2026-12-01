@@ -6,6 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 val testApp = providers.gradleProperty("testApp").orNull == "true"
+val testApp = providers.gradleProperty("testApp").orNull == "true"
 android {
     namespace = "com.ryoo.easyhealth"
     compileSdk = 35
@@ -13,8 +14,10 @@ android {
         applicationId = if (testApp) "com.ryoo.easyhealth.test143" else "com.ryoo.easyhealth"
         minSdk = 26
         targetSdk = 35
-        versionCode = 59
-        versionName = "1.59"
+        versionCode = 60
+        versionName = "1.60"
+        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.60 TEST" else "Easy Health"
+        buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
         manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.59 TEST" else "Easy Health"
         buildConfigField("String", "BUILD_DATE", "\"\u0024{LocalDate.now()}\"")
     }
