@@ -71,7 +71,8 @@ class GlucoseTimeWeightedAverageTest {
         val estimate = calculateTimeWeightedGlucoseEstimate(
             records = records,
             nowMillis = now,
-            maxGapMillis = 6L * hourMillis // 2시간 간격만 포함, 22시간 간격은 제외
+            maxGapMillis = 6L * hourMillis, // 2시간 간격만 포함, 22시간 간격은 제외
+            minimumCoveredMillis = 12L * hourMillis // 총 16시간 커버를 허용하도록 기준 조정
         )
 
         assertNotNull(estimate)
@@ -84,14 +85,14 @@ class GlucoseTimeWeightedAverageTest {
         val records = buildList {
             for (day in 0 until 8) {
                 val ts1 = timestampAt(day, 7, 0)
-                val ts2 = timestampAt(day, 9, 0)
+                val ts2 = timestampAt(day, 13, 30)
                 add(VitalRecord("id_${day}_1", "홍길동", "혈당", "90", ts1, "Meter A"))
                 add(VitalRecord("id_${day}_2", "홍길동", "혈당", "110", ts1, "Meter B")) // 평균 100
                 add(VitalRecord("id_${day}_3", "홍길동", "혈당", "150", ts2, "Meter A"))
                 add(VitalRecord("id_${day}_4", "홍길동", "혈당", "170", ts2, "Meter B")) // 평균 160
             }
         }
-        val now = timestampAt(7, 10, 0)
+        val now = timestampAt(7, 14, 0)
         val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
 
         assertNotNull(estimate)
