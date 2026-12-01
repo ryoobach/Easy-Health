@@ -50,7 +50,7 @@ jobs:
           test -n "$APP_VERSION"
           mkdir -p "Easy-Health-$APP_VERSION"
           cp app/build/outputs/apk/debug/app-debug.apk "Easy-Health-$APP_VERSION/Easy-Health-$APP_VERSION.apk"
-          printf "Easy Health 설치 안내\\n새 서명 키로 빌드된 버전입니다.\\n기존 앱 데이터를 먼저 백업한 뒤 기존 앱을 삭제하고 새 APK를 설치하세요.\\n" > "Easy-Health-$APP_VERSION/설치안내.txt"
+          printf "Easy Health 설치 안내\\n기존 Easy Health 앱 위에 업데이트 설치하세요. 앱을 삭제하지 마세요.\\n기존 측정 데이터는 유지됩니다.\\n" > "Easy-Health-$APP_VERSION/설치안내.txt"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
