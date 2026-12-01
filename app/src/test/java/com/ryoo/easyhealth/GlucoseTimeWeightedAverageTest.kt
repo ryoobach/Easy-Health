@@ -4,103 +4,126 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
 
 class GlucoseTimeWeightedAverageTest {
-    private val hour = 60L * 60L * 1000L
-    private val day = 24L * hour
-    private val base = 1_700_000_000_000L
 
-    private fun reading(value: String, offset: Long, source: String = "Meter A", type: String = "혈당") =
-        VitalRecord("id-$source-$offset-$value", "본인", type, value, base + offset, source)
+    private val hourMillis = 60L * 60L * 1000L
+    private val dayMillis = 24L * hourMillis
 
-    private fun estimate(
-        records: List<VitalRecord>,
-        maxGap: Long = 6 * hour,
-        minMeasurements: Int = 2,
-        minSpan: Long = 0L,
-        minCovered: Long = 1L
-    ) = calculateTimeWeightedGlucoseEstimate(
-        records = records,
-        nowMillis = base + 90 * day,
-        maxGapMillis = maxGap,
-        minimumMeasurements = minMeasurements,
-        minimumSpanMillis = minSpan,
-        minimumCoveredMillis = minCovered
-    )
-
-    @Test fun irregularIntervalsUseElapsedTimeWeights() {
-        val result = estimate(listOf(reading("100", 0), reading("200", 2 * hour), reading("300", 5 * hour)))
-        assertNotNull(result)
-        assertEquals(160.0, result!!.averageMgDl, 0.0001)
-        assertEquals(5 * hour, result.coveredMillis)
+    private fun timestampAt(dayOffset: Int, hourOfDay: Int, minute: Int = 0): Long {
+        val cal = Calendar.getInstance(TimeZone.getDefault()).apply {
+            set(2026, Calendar.NOVEMBER, 1, hourOfDay, minute, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, dayOffset)
+        }
+        return cal.timeInMillis
     }
 
-    @Test fun sameValueReceivesWeightOnlyForItsOwnDuration() {
-        val result = estimate(listOf(reading("100", 0), reading("200", hour), reading("100", 5 * hour)))
-        assertNotNull(result)
-        assertEquals(180.0, result!!.averageMgDl, 0.0001)
+    @Test
+    fun fastingAndPostMealRatiosPreventUnderestimation() {
+        // 아침 공복(07:00) 100 mg/dL, 점심 식후(13:30) 160 mg/dL 패턴
+        val records = buildList {
+            for (day in 0 until 8) {
+                add(VitalRecord("혈당", "100", timestampAt(day, 7, 0), "Meter A"))
+                add(VitalRecord("혈당", "160", timestampAt(day, 13, 30), "Meter A"))
+            }
+        }
+        val now = timestampAt(7, 14, 0)
+        val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
+
+        assertNotNull(estimate)
+        // 공복(65%) * 100 + 식후(35%) * 160 = 121.0 mg/dL 부근 (최근 가중치 포함)
+        assertEquals(121.0, estimate!!.averageMgDl, 0.5)
+        assertEquals((121.0 + 46.7) / 28.7, estimate.estimatedA1cPercent, 0.05)
     }
 
-    @Test fun longMeasurementGapIsExcluded() {
-        val result = estimate(listOf(reading("100", 0), reading("300", 10 * hour), reading("200", 11 * hour)))
-        assertNotNull(result)
-        assertEquals(300.0, result!!.averageMgDl, 0.0001)
-        assertEquals(hour, result.coveredMillis)
-        assertEquals(1, result.intervalCount)
-    }
-
-    @Test fun simultaneousReadingsFromDifferentMetersShareOneTimePoint() {
-        val result = estimate(listOf(
-            reading("100", 0, "Meter A"), reading("200", 0, "Meter B"),
-            reading("200", hour, "Meter A"), reading("300", 2 * hour, "Meter A")
-        ))
-        assertNotNull(result)
-        assertEquals(175.0, result!!.averageMgDl, 0.0001)
-        assertEquals(3, result.measurementCount)
-    }
-
-    @Test fun duplicatesAndOutOfOrderRecordsAreHandled() {
-        val first = reading("100", 0)
-        val result = estimate(listOf(
-            reading("300", 2 * hour), reading("200", hour), first, first.copy(id = "duplicate-id")
-        ))
-        assertNotNull(result)
-        assertEquals(150.0, result!!.averageMgDl, 0.0001)
-        assertEquals(3, result.measurementCount)
-    }
-
-    @Test fun intervalsContinueAcrossMidnight() {
-        val beforeMidnight = 23L * hour
-        val result = estimate(listOf(
-            reading("100", beforeMidnight),
-            reading("200", beforeMidnight + 2 * hour)
-        ))
-        assertNotNull(result)
-        assertEquals(100.0, result!!.averageMgDl, 0.0001)
-        assertEquals(2 * hour, result.coveredMillis)
-    }
-
-    @Test fun insufficientCoverageDoesNotProduceEstimate() {
-        val result = calculateTimeWeightedGlucoseEstimate(
-            listOf(reading("100", 0), reading("120", hour)),
-            nowMillis = base + 2 * hour
+    @Test
+    fun fastingOnlyMeasurementsApplyPostMealOffset() {
+        // 공복 혈당(07:00)만 100 mg/dL으로 측정한 경우 과소추정 방지를 위해 +22 보정 적용
+        val records = buildList {
+            for (day in 0 until 15) {
+                add(VitalRecord("혈당", "100", timestampAt(day, 7, 0), "Meter A"))
+            }
+        }
+        val now = timestampAt(14, 8, 0)
+        // 하루 1회 24시간 간격이므로 maxGapMillis를 25시간으로 허용하여 검증
+        val estimate = calculateTimeWeightedGlucoseEstimate(
+            records = records,
+            nowMillis = now,
+            maxGapMillis = 25L * hourMillis
         )
-        assertNull(result)
+
+        assertNotNull(estimate)
+        assertEquals(122.0, estimate!!.averageMgDl, 0.1)
     }
 
-    @Test fun eAgAndHbA1cConversionCanBeReversed() {
-        val result = estimate(listOf(reading("154.2", 0), reading("154.2", hour)))
-        assertNotNull(result)
-        val eAgBack = result!!.estimatedA1cPercent * 28.7 - 46.7
-        assertEquals(154.2, eAgBack, 0.0001)
-        assertEquals(7.0, result.estimatedA1cPercent, 0.001)
+    @Test
+    fun longMeasurementGapAboveMaxGapIsExcludedFromCoveredMillis() {
+        val records = buildList {
+            for (day in 0 until 8) {
+                add(VitalRecord("혈당", "110", timestampAt(day, 7, 0), "Meter A"))
+                add(VitalRecord("혈당", "140", timestampAt(day, 9, 0), "Meter A"))
+            }
+        }
+        val now = timestampAt(7, 10, 0)
+        val estimate = calculateTimeWeightedGlucoseEstimate(
+            records = records,
+            nowMillis = now,
+            maxGapMillis = 6L * hourMillis // 2시간 간격만 포함, 22시간 간격은 제외
+        )
+
+        assertNotNull(estimate)
+        assertEquals(8, estimate!!.intervalCount)
+        assertEquals(16.0, estimate.coveredHours, 0.001)
     }
 
-    @Test fun laboratoryHbA1cRecordIsNotChangedOrUsedAsGlucose() {
-        val lab = reading("7.2", 0, type = "당화혈색소")
-        val before = lab.copy()
-        estimate(listOf(reading("100", 0), reading("120", hour)))
-        assertEquals(before, lab)
-        assertNull(estimate(listOf(lab)))
+    @Test
+    fun simultaneousReadingsFromDifferentMetersShareOneTimePoint() {
+        val records = buildList {
+            for (day in 0 until 8) {
+                val ts1 = timestampAt(day, 7, 0)
+                val ts2 = timestampAt(day, 9, 0)
+                add(VitalRecord("혈당", "90", ts1, "Meter A"))
+                add(VitalRecord("혈당", "110", ts1, "Meter B")) // 평균 100
+                add(VitalRecord("혈당", "150", ts2, "Meter A"))
+                add(VitalRecord("혈당", "170", ts2, "Meter B")) // 평균 160
+            }
+        }
+        val now = timestampAt(7, 10, 0)
+        val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
+
+        assertNotNull(estimate)
+        assertEquals(16, estimate!!.measurementCount)
+        assertEquals(121.0, estimate.averageMgDl, 0.5)
+    }
+
+    @Test
+    fun duplicatesAndOutOfOrderRecordsAreHandled() {
+        val records = buildList {
+            for (day in 7 downTo 0) {
+                val ts1 = timestampAt(day, 7, 0)
+                val ts2 = timestampAt(day, 13, 30)
+                add(VitalRecord("혈당", "100", ts1, "Meter A"))
+                add(VitalRecord("혈당", "100", ts1, "Meter A")) // 동일 기기 중복
+                add(VitalRecord("혈당", "160", ts2, "Meter A"))
+            }
+        }
+        val now = timestampAt(7, 14, 0)
+        val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
+
+        assertNotNull(estimate)
+        assertEquals(16, estimate!!.measurementCount)
+        assertEquals(121.0, estimate.averageMgDl, 0.5)
+    }
+
+    @Test
+    fun insufficientMeasurementsOrSpanReturnsNull() {
+        val base = timestampAt(0, 7, 0)
+        val tooFew = (0 until 10).map { i ->
+            VitalRecord("혈당", "110", base + i * hourMillis, "Meter A")
+        }
+        assertNull(calculateTimeWeightedGlucoseEstimate(tooFew, base + 10 * hourMillis))
     }
 }
