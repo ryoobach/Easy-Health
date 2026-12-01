@@ -1,130 +1,190 @@
 package com.ryoo.easyhealth
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Test
 import java.util.Calendar
-import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.exp
 
-class GlucoseTimeWeightedAverageTest {
+internal data class TimeWeightedGlucoseEstimate(
+    val averageMgDl: Double,
+    val estimatedA1cPercent: Double,
+    val measurementCount: Int,
+    val intervalCount: Int,
+    val coveredMillis: Long,
+    val firstTimestamp: Long,
+    val lastTimestamp: Long
+) {
+    val coveredHours: Double
+        get() = coveredMillis / 3_600_000.0
+}
 
-    private val hourMillis = 60L * 60L * 1000L
-    private val dayMillis = 24L * hourMillis
+private enum class GlucoseSlot {
+    FASTING_OR_PREMEAL, // 공복 및 식전
+    POSTMEAL,           // 식후 (아침/점심/저녁 식후)
+    BEDTIME_OR_OTHER    // 취침전 및 기타
+}
 
-    private fun timestampAt(dayOffset: Int, hourOfDay: Int, minute: Int = 0): Long {
-        val cal = Calendar.getInstance(TimeZone.getDefault()).apply {
-            set(2026, Calendar.NOVEMBER, 1, hourOfDay, minute, 0)
-            set(Calendar.MILLISECOND, 0)
-            add(Calendar.DAY_OF_YEAR, dayOffset)
-        }
-        return cal.timeInMillis
+private fun classifyGlucoseSlot(timestamp: Long, profile: PersonProfile?): GlucoseSlot {
+    val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
+    val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+
+    fun parse(v: String?): Int? {
+        if (v.isNullOrBlank()) return null
+        val p = v.split(":")
+        val h = p.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = p.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (h in 0..23 && m in 0..59) h * 60 + m else null
     }
 
-    @Test
-    fun fastingAndPostMealRatiosPreventUnderestimation() {
-        // 아침 공복(07:00) 100 mg/dL, 점심 식후(13:30) 160 mg/dL 패턴
-        val records = buildList {
-            for (day in 0 until 8) {
-                add(VitalRecord("id_${day}_1", "홍길동", "혈당", "100", timestampAt(day, 7, 0), "Meter A"))
-                add(VitalRecord("id_${day}_2", "홍길동", "혈당", "160", timestampAt(day, 13, 30), "Meter A"))
+    // 프로필에 식사 시간이 설정된 경우 정밀 분류
+    val breakfast = parse(profile?.breakfastTime)
+    val lunch = parse(profile?.lunchTime)
+    val dinner = parse(profile?.dinnerTime)
+    val meals = listOfNotNull(breakfast, lunch, dinner)
+
+    if (meals.isNotEmpty()) {
+        // 식사 기준시간 직후 0분 ~ 210분(3.5시간) 사이는 '식후'로 분류
+        val isPostMeal = meals.any { mealMin ->
+            val diffAfter = (minute - mealMin + 1440) % 1440
+            diffAfter in 0..210
+        }
+        if (isPostMeal) return GlucoseSlot.POSTMEAL
+
+        // 식사 기준시간 직전 120분 이내 또는 기상~아침 사이는 '공복/식전'
+        val isPreMeal = meals.any { mealMin ->
+            val diffBefore = (mealMin - minute + 1440) % 1440
+            diffBefore in 1..120
+        }
+        if (isPreMeal) return GlucoseSlot.FASTING_OR_PREMEAL
+
+        val wake = parse(profile?.wakeTime)
+        if (wake != null && breakfast != null) {
+            val isFasting = if (wake <= breakfast) minute in wake until breakfast
+            else minute >= wake || minute < breakfast
+            if (isFasting) return GlucoseSlot.FASTING_OR_PREMEAL
+        }
+        return GlucoseSlot.BEDTIME_OR_OTHER
+    }
+
+    // 프로필 시간이 비어있는 경우 일반 한국인 식사 패턴(08:00, 12:30, 19:00) 기준 추정
+    return when (minute) {
+        in 300..479 -> GlucoseSlot.FASTING_OR_PREMEAL     // 05:00 ~ 07:59 (아침 공복)
+        in 480..659 -> GlucoseSlot.POSTMEAL               // 08:00 ~ 10:59 (아침 식후)
+        in 660..749 -> GlucoseSlot.FASTING_OR_PREMEAL     // 11:00 ~ 12:29 (점심 식전)
+        in 750..929 -> GlucoseSlot.POSTMEAL               // 12:30 ~ 15:29 (점심 식후)
+        in 930..1139 -> GlucoseSlot.FASTING_OR_PREMEAL    // 15:30 ~ 18:59 (저녁 식전)
+        in 1140..1319 -> GlucoseSlot.POSTMEAL             // 19:00 ~ 21:59 (저녁 식후)
+        else -> GlucoseSlot.BEDTIME_OR_OTHER              // 22:00 ~ 04:59 (취침전/야간)
+    }
+}
+
+internal fun calculateTimeWeightedGlucoseEstimate(
+    records: List<VitalRecord>,
+    nowMillis: Long,
+    profile: PersonProfile? = null,
+    lookbackDays: Int = 90,
+    maxGapMillis: Long = 10L * 60L * 60L * 1000L, // 야간 수면 및 식후→다음날 아침(10시간) 구간 보존
+    minimumMeasurements: Int = 14,
+    minimumSpanMillis: Long = 7L * 24L * 60L * 60L * 1000L,
+    minimumCoveredMillis: Long = 24L * 60L * 60L * 1000L
+): TimeWeightedGlucoseEstimate? {
+    val millisPerDay = 24L * 60L * 60L * 1000L
+    val windowStart = nowMillis - lookbackDays.toLong() * millisPerDay
+
+    val uniqueReadings = records.asSequence()
+        .filter { it.type == "혈당" && it.timestamp in windowStart..nowMillis }
+        .mapNotNull { record ->
+            val value = record.value.trim().toDoubleOrNull()
+            if (value == null || !value.isFinite() || value <= 0.0) null
+            else Triple(record.source.ifBlank { "기기 미지정" }, record.timestamp, value)
+        }
+        .distinct()
+        .toList()
+
+    val samples = uniqueReadings
+        .groupBy { it.second }
+        .toSortedMap()
+        .map { (timestamp, readings) -> timestamp to readings.map { it.third }.average() }
+
+    if (samples.size < minimumMeasurements) return null
+    val firstTimestamp = samples.first().first
+    val lastTimestamp = samples.last().first
+    if (lastTimestamp - firstTimestamp < minimumSpanMillis) return null
+
+    // 1. 최근 데이터 가중치(지수 감쇠, 최근 30일 비중 상향)를 적용한 시간대별 평균 산출
+    val decayLambda = 0.0231 // ln(2) / 30일
+    var preMealWeightedSum = 0.0
+    var preMealWeight = 0.0
+    var postMealWeightedSum = 0.0
+    var postMealWeight = 0.0
+    var otherWeightedSum = 0.0
+    var otherWeight = 0.0
+
+    samples.forEach { (ts, glucose) ->
+        val daysAgo = ((nowMillis - ts).coerceAtLeast(0L)).toDouble() / millisPerDay.toDouble()
+        val w = exp(-decayLambda * daysAgo)
+        when (classifyGlucoseSlot(ts, profile)) {
+            GlucoseSlot.FASTING_OR_PREMEAL -> {
+                preMealWeightedSum += glucose * w
+                preMealWeight += w
+            }
+            GlucoseSlot.POSTMEAL -> {
+                postMealWeightedSum += glucose * w
+                postMealWeight += w
+            }
+            GlucoseSlot.BEDTIME_OR_OTHER -> {
+                otherWeightedSum += glucose * w
+                otherWeight += w
             }
         }
-        val now = timestampAt(7, 14, 0)
-        val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
-
-        assertNotNull(estimate)
-        // 공복(65%) * 100 + 식후(35%) * 160 = 121.0 mg/dL 부근 (최근 가중치 포함)
-        assertEquals(121.0, estimate!!.averageMgDl, 0.5)
-        assertEquals((121.0 + 46.7) / 28.7, estimate.estimatedA1cPercent, 0.05)
     }
 
-    @Test
-    fun fastingOnlyMeasurementsApplyPostMealOffset() {
-        // 공복 혈당(07:00)만 100 mg/dL으로 측정한 경우 과소추정 방지를 위해 +22 보정 적용
-        val records = buildList {
-            for (day in 0 until 15) {
-                add(VitalRecord("id_$day", "홍길동", "혈당", "100", timestampAt(day, 7, 0), "Meter A"))
-            }
+    // 2. 유효 커버 시간 계산 (기존 UI 표시용 통계 유지)
+    var coveredMillis = 0L
+    var intervalCount = 0
+    for (i in 0 until samples.lastIndex) {
+        val interval = samples[i + 1].first - samples[i].first
+        if (interval in 1..maxGapMillis) {
+            coveredMillis += interval
+            intervalCount++
         }
-        val now = timestampAt(14, 8, 0)
-        // 하루 1회 24시간 간격이므로 maxGapMillis를 25시간으로 허용하여 검증
-        val estimate = calculateTimeWeightedGlucoseEstimate(
-            records = records,
-            nowMillis = now,
-            maxGapMillis = 25L * hourMillis
-        )
-
-        assertNotNull(estimate)
-        assertEquals(122.0, estimate!!.averageMgDl, 0.1)
     }
+    if (intervalCount == 0 || coveredMillis < minimumCoveredMillis) return null
 
-    @Test
-    fun longMeasurementGapAboveMaxGapIsExcludedFromCoveredMillis() {
-        val records = buildList {
-            for (day in 0 until 8) {
-                add(VitalRecord("id_${day}_1", "홍길동", "혈당", "110", timestampAt(day, 7, 0), "Meter A"))
-                add(VitalRecord("id_${day}_2", "홍길동", "혈당", "140", timestampAt(day, 9, 0), "Meter A"))
-            }
+    val preAvg = if (preMealWeight > 0) preMealWeightedSum / preMealWeight else null
+    val postAvg = if (postMealWeight > 0) postMealWeightedSum / postMealWeight else null
+    val otherAvg = if (otherWeight > 0) otherWeightedSum / otherWeight else null
+
+    // 3. 하루 24시간 생리학적 혈당 분포 비율 반영 (과소추정 방지 핵심 로직)
+    // 하루 중 공복/식전 기저 구간 약 55%, 식후 상승 구간 약 30%, 취침/야간 구간 약 15% 비중 적용
+    val effectiveMeanGlucose = when {
+        preAvg != null && postAvg != null && otherAvg != null ->
+            (preAvg * 0.55) + (postAvg * 0.30) + (otherAvg * 0.15)
+        preAvg != null && postAvg != null ->
+            (preAvg * 0.65) + (postAvg * 0.35)
+        preAvg != null && postAvg == null -> {
+            // 식후 혈당을 전혀 재지 않고 공복/식전만 잰 경우:
+            // 공복 혈당만으로는 식후 상승분이 누락되므로 임상적 식후 상승 오프셋(+22 mg/dL) 보정
+            val base = if (otherAvg != null) (preAvg * 0.75 + otherAvg * 0.25) else preAvg
+            base + 22.0
         }
-        val now = timestampAt(7, 10, 0)
-        val estimate = calculateTimeWeightedGlucoseEstimate(
-            records = records,
-            nowMillis = now,
-            maxGapMillis = 6L * hourMillis, // 2시간 간격만 포함, 22시간 간격은 제외
-            minimumCoveredMillis = 12L * hourMillis // 총 16시간 커버를 허용하도록 기준 조정
-        )
-
-        assertNotNull(estimate)
-        assertEquals(8, estimate!!.intervalCount)
-        assertEquals(16.0, estimate.coveredHours, 0.001)
-    }
-
-    @Test
-    fun simultaneousReadingsFromDifferentMetersShareOneTimePoint() {
-        val records = buildList {
-            for (day in 0 until 8) {
-                val ts1 = timestampAt(day, 7, 0)
-                val ts2 = timestampAt(day, 13, 30)
-                add(VitalRecord("id_${day}_1", "홍길동", "혈당", "90", ts1, "Meter A"))
-                add(VitalRecord("id_${day}_2", "홍길동", "혈당", "110", ts1, "Meter B")) // 평균 100
-                add(VitalRecord("id_${day}_3", "홍길동", "혈당", "150", ts2, "Meter A"))
-                add(VitalRecord("id_${day}_4", "홍길동", "혈당", "170", ts2, "Meter B")) // 평균 160
-            }
+        postAvg != null && preAvg == null -> {
+            // 식후만 잰 경우: 식후 혈당에서 기저 하락분(-18 mg/dL) 보정
+            val base = if (otherAvg != null) (postAvg * 0.75 + otherAvg * 0.25) else postAvg
+            (base - 18.0).coerceAtLeast(70.0)
         }
-        val now = timestampAt(7, 14, 0)
-        val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
-
-        assertNotNull(estimate)
-        assertEquals(16, estimate!!.measurementCount)
-        assertEquals(121.0, estimate.averageMgDl, 0.5)
+        else -> otherAvg ?: samples.map { it.second }.average()
     }
 
-    @Test
-    fun duplicatesAndOutOfOrderRecordsAreHandled() {
-        val records = buildList {
-            for (day in 7 downTo 0) {
-                val ts1 = timestampAt(day, 7, 0)
-                val ts2 = timestampAt(day, 13, 30)
-                add(VitalRecord("id_${day}_1", "홍길동", "혈당", "100", ts1, "Meter A"))
-                add(VitalRecord("id_${day}_2", "홍길동", "혈당", "100", ts1, "Meter A")) // 동일 기기 중복
-                add(VitalRecord("id_${day}_3", "홍길동", "혈당", "160", ts2, "Meter A"))
-            }
-        }
-        val now = timestampAt(7, 14, 0)
-        val estimate = calculateTimeWeightedGlucoseEstimate(records, now)
+    // ADAG 공식 기반 당화혈색소 환산
+    val estimatedA1c = (effectiveMeanGlucose + 46.7) / 28.7
 
-        assertNotNull(estimate)
-        assertEquals(16, estimate!!.measurementCount)
-        assertEquals(121.0, estimate.averageMgDl, 0.5)
-    }
-
-    @Test
-    fun insufficientMeasurementsOrSpanReturnsNull() {
-        val base = timestampAt(0, 7, 0)
-        val tooFew = (0 until 10).map { i ->
-            VitalRecord("id_$i", "홍길동", "혈당", "110", base + i * hourMillis, "Meter A")
-        }
-        assertNull(calculateTimeWeightedGlucoseEstimate(tooFew, base + 10 * hourMillis))
-    }
+    return TimeWeightedGlucoseEstimate(
+        averageMgDl = effectiveMeanGlucose,
+        estimatedA1cPercent = estimatedA1c,
+        measurementCount = samples.size,
+        intervalCount = intervalCount,
+        coveredMillis = coveredMillis,
+        firstTimestamp = firstTimestamp,
+        lastTimestamp = lastTimestamp
+    )
 }
