@@ -67,7 +67,7 @@ jobs:
           echo "Version code: $VERSION_CODE"
           echo "Version name: $VERSION_NAME"
           test "$APP_ID" = "com.ryoo.easyhealth.test143"
-          test "$VERSION_CODE" = "59"
+          test "$VERSION_CODE" = "60"
           test "$VERSION_NAME" = "1.60"
           "$APK_ANALYZER" manifest print "$APK" | grep -F 'Easy Health 1.60 TEST'
       - name: Verify isolated test signature
