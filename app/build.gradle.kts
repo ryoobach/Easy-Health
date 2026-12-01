@@ -13,8 +13,8 @@ android {
         versionCode = 60
         versionName = "1.60"
     }
-    // Always sign every debug APK with the same cached key. This prevents
-    // Android from treating each downloaded build as a different app.
+    // Sign with the established Easy Health test key used by the installed v1.59 APK.
+    // Keep this identity stable so Android can update the existing installation.
     signingConfigs {
         getByName("debug") {
             storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
