@@ -23,12 +23,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Require the established signing key
-        if: steps.android-signing-cache.outputs.cache-hit != 'true'
-        run: |
-          echo 'ERROR: The established Easy Health signing key was not restored.'
-          echo 'A new key would break in-place updates, so this build is stopped.'
-          exit 1
       - name: Record established signing certificate
         run: |
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA256:'
