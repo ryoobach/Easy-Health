@@ -95,7 +95,7 @@ data class VitalRecord(
 
 
 
-private data class PersonProfile(val name: String, val sex: String = "", val age: Int? = null, val heightCm: Double? = null, val wakeTime: String = "", val breakfastTime: String = "", val lunchTime: String = "", val dinnerTime: String = "", val bedtime: String = "")
+internal data class PersonProfile(val name: String, val sex: String = "", val age: Int? = null, val heightCm: Double? = null, val wakeTime: String = "", val breakfastTime: String = "", val lunchTime: String = "", val dinnerTime: String = "", val bedtime: String = "")
 
 private fun encodePeopleProfiles(profiles: Map<String, PersonProfile>): String {
     val array = JSONArray()
