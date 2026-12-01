@@ -711,7 +711,7 @@ fun EasyHealthApp(context: Context) {
     }.timeInMillis
     val periodRecords = if (reportPeriod == "전체") reportRecords else reportRecords.filter { it.timestamp in reportStart..now }
     // 초기 화면과 건강 리포트는 동일한 최근 90일 시간 가중 추정 결과를 사용합니다.
-    val timeWeightedA1cEstimate = calculateTimeWeightedGlucoseEstimate(personRecords, now)
+    val timeWeightedA1cEstimate = calculateTimeWeightedGlucoseEstimate(personRecords, now, selectedProfile)
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Green, secondary = Green, background = Color(0xFFF4F8F5), surface = Color.White)) {
         Scaffold(
