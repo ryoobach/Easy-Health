@@ -46,7 +46,6 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material3.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,8 +74,6 @@ private val units = mapOf("혈당" to "mg/dL", "케톤" to "mmol/L", "혈압" to
 private val devices = listOf(
     "Contour Plus ONE" to listOf("혈당"),
     "CareSens Dual" to listOf("혈당", "케톤"),
-    "OMRON HEM-7140T1" to listOf("혈압"),
-    "CAS BFA-S12" to listOf("체중", "체지방률", "골격근량", "BMI"),
     "혈압계" to listOf("혈압"),
     "체중계" to listOf("체중", "체지방률", "골격근량", "BMI"),
     "체온계" to listOf("체온"),
@@ -98,10 +95,7 @@ data class VitalRecord(
 
 
 
-private data class PersonProfile(val name: String, val sex: String = "", val age: Int? = null, val heightCm: Double? = null, val wakeTime: String = "", val breakfastTime: String = "", val lunchTime: String = "", val dinnerTime: String = "", val bedtime: String = "")
-
-private fun hasRequiredProfile(profile: PersonProfile): Boolean =
-    profile.sex in listOf("남성", "여성") && profile.age != null && profile.age in 1..120 && profile.heightCm != null && profile.heightCm in 100.0..250.0
+internal data class PersonProfile(val name: String, val sex: String = "", val age: Int? = null, val heightCm: Double? = null, val wakeTime: String = "", val breakfastTime: String = "", val lunchTime: String = "", val dinnerTime: String = "", val bedtime: String = "")
 
 private fun encodePeopleProfiles(profiles: Map<String, PersonProfile>): String {
     val array = JSONArray()
@@ -248,95 +242,30 @@ private fun riskFor(type: String, value: String, profile: PersonProfile? = null)
     }
 }
 
-data class HospitalAppointment(val id: Int, val hospital: String, val date: String, val time: String, val memo: String, val status: String = "확인", val reminderOffsets: List<Int> = listOf(120))
-
-data class DailyEntry(val id: Int, val kind: String, val date: String, val time: String, val title: String, val body: String, val reminderMinutes: Int? = null)
-
-// 일정·일기는 작성 시각이 아니라 사용자가 지정한 사건/기록 날짜를 기준으로 조회합니다.
-private fun normalizeScheduleDate(value: String): String {
-    val raw = value.trim()
-    for (pattern in listOf("yyyy.MM.dd", "yyyy-MM-dd", "yyyy/MM/dd")) {
-        try {
-            val parser = SimpleDateFormat(pattern, Locale.KOREA).apply { isLenient = false }
-            val parsed = parser.parse(raw) ?: continue
-            return SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(parsed)
-        } catch (_: Exception) { }
-    }
-    return raw
-}
+data class HospitalAppointment(val id: Int, val hospital: String, val date: String, val time: String, val memo: String, val status: String = "예정")
 
 private fun saveAppointments(context: Context, appointments: List<HospitalAppointment>) {
     val array = JSONArray()
-    appointments.forEach { a -> array.put(JSONObject().put("id", a.id).put("hospital", a.hospital).put("date", normalizeScheduleDate(a.date)).put("time", a.time).put("memo", a.memo).put("status", a.status).put("reminderOffsets", JSONArray(a.reminderOffsets))) }
+    appointments.forEach { a -> array.put(JSONObject().put("id", a.id).put("hospital", a.hospital).put("date", a.date).put("time", a.time).put("memo", a.memo).put("status", a.status)) }
     context.getSharedPreferences("easy_health", Context.MODE_PRIVATE).edit().putString("appointments", array.toString()).apply()
 }
-private fun appointmentAlarmRequestCode(id: Int, index: Int): Int =
-    ((id.toLong() * 4L + index.toLong()) % Int.MAX_VALUE).toInt()
-
 private fun scheduleAppointmentReminder(context: Context, a: HospitalAppointment) {
     val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
-    val at = try { fmt.parse("${normalizeScheduleDate(a.date)} ${a.time}")?.time } catch (_: Exception) { null } ?: return
+    val at = fmt.parse("\${a.date} \${a.time}") ?: return
+    val intent = android.content.Intent(context, AppointmentReminderReceiver::class.java).apply {
+        putExtra("appointment_id", a.id); putExtra("hospital", a.hospital); putExtra("memo", a.memo)
+    }
+    val pi = android.app.PendingIntent.getBroadcast(context, a.id, intent,
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
     val alarm = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-    (0..3).forEach { index ->
-        val pending = android.app.PendingIntent.getBroadcast(context, appointmentAlarmRequestCode(a.id, index),
-            android.content.Intent(context, AppointmentReminderReceiver::class.java),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-        alarm.cancel(pending)
-    }
-    a.reminderOffsets.forEachIndexed { index, minutes ->
-        val triggerAt = at - minutes * 60_000L
-        if (triggerAt > System.currentTimeMillis()) {
-            val intent = android.content.Intent(context, AppointmentReminderReceiver::class.java).apply {
-                putExtra("appointment_id", a.id)
-                putExtra("title", "병원 예약 알림")
-                putExtra("body", "${a.hospital} · ${a.date} ${a.time}" + if (a.memo.isBlank()) "" else " · ${a.memo}")
-            }
-            val pending = android.app.PendingIntent.getBroadcast(context, appointmentAlarmRequestCode(a.id, index), intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-            alarm.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, triggerAt, pending)
-        }
-    }
+    alarm.cancel(pi)
+    if (at.time > System.currentTimeMillis()) alarm.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at.time, pi)
 }
 private fun cancelAppointmentReminder(context: Context, id: Int) {
-    val alarm = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-    (0..3).forEach { index ->
-        val pending = android.app.PendingIntent.getBroadcast(context, appointmentAlarmRequestCode(id, index),
-            android.content.Intent(context, AppointmentReminderReceiver::class.java),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-        alarm.cancel(pending)
-    }
-}
-private fun saveDailyEntries(context: Context, entries: List<DailyEntry>) {
-    val array = JSONArray()
-    entries.forEach { entry ->
-        array.put(JSONObject().put("id", entry.id).put("kind", entry.kind).put("date", normalizeScheduleDate(entry.date))
-            .put("time", entry.time).put("title", entry.title).put("body", entry.body)
-            .put("reminderMinutes", entry.reminderMinutes ?: JSONObject.NULL))
-    }
-    context.getSharedPreferences("easy_health", Context.MODE_PRIVATE).edit().putString("daily_entries", array.toString()).apply()
-}
-private fun dailyEntryAlarmRequestCode(id: Int): Int = ((id.toLong() + 1_000_000_000L) % Int.MAX_VALUE).toInt()
-private fun cancelDailyEntryReminder(context: Context, id: Int) {
-    val pending = android.app.PendingIntent.getBroadcast(context, dailyEntryAlarmRequestCode(id),
-        android.content.Intent(context, AppointmentReminderReceiver::class.java),
+    val intent = android.content.Intent(context, AppointmentReminderReceiver::class.java)
+    val pi = android.app.PendingIntent.getBroadcast(context, id, intent,
         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-    (context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).cancel(pending)
-}
-private fun scheduleDailyEntryReminder(context: Context, entry: DailyEntry) {
-    cancelDailyEntryReminder(context, entry.id)
-    val minutes = entry.reminderMinutes ?: return
-    val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
-    val at = try { fmt.parse("${normalizeScheduleDate(entry.date)} ${entry.time}")?.time } catch (_: Exception) { null } ?: return
-    val triggerAt = at - minutes * 60_000L
-    if (triggerAt <= System.currentTimeMillis()) return
-    val intent = android.content.Intent(context, AppointmentReminderReceiver::class.java).apply {
-        putExtra("title", entry.title.ifBlank { entry.kind })
-        putExtra("body", "${entry.date} ${entry.time}" + if (entry.body.isBlank()) "" else " · ${entry.body}")
-    }
-    val pending = android.app.PendingIntent.getBroadcast(context, dailyEntryAlarmRequestCode(entry.id), intent,
-        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-    (context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager)
-        .setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, triggerAt, pending)
+    (context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).cancel(pi)
 }
 
 class MainActivity : ComponentActivity() {
@@ -433,33 +362,14 @@ fun EasyHealthApp(context: Context) {
         mutableStateListOf<HospitalAppointment>().apply {
             try {
                 val a = JSONArray(prefs.getString("appointments", "[]") ?: "[]")
-                for (i in 0 until a.length()) { val o = a.getJSONObject(i); val rawOffsets = o.optJSONArray("reminderOffsets") ?: JSONArray("[120]"); val offsets = (0 until rawOffsets.length()).map { rawOffsets.optInt(it) }.filter { it > 0 }; add(HospitalAppointment(o.optInt("id"), o.optString("hospital"), normalizeScheduleDate(o.optString("date")), o.optString("time"), o.optString("memo"), o.optString("status", "확인"), offsets)) }
-            } catch (_: Exception) { }
-        }
-    }
-    val dailyEntries = remember {
-        mutableStateListOf<DailyEntry>().apply {
-            try {
-                val saved = JSONArray(prefs.getString("daily_entries", "[]") ?: "[]")
-                for (i in 0 until saved.length()) {
-                    val o = saved.getJSONObject(i)
-                    add(DailyEntry(o.optInt("id"), o.optString("kind", "건강 일기"), normalizeScheduleDate(o.optString("date")), o.optString("time"),
-                        o.optString("title"), o.optString("body"), if (o.isNull("reminderMinutes")) null else o.optInt("reminderMinutes")))
-                }
+                for (i in 0 until a.length()) { val o = a.getJSONObject(i); add(HospitalAppointment(o.optInt("id"), o.optString("hospital"), o.optString("date"), o.optString("time"), o.optString("memo"), o.optString("status", "예정"))) }
             } catch (_: Exception) { }
         }
     }
     var showAppointmentDialog by remember { mutableStateOf(false) }
     var editingAppointment by remember { mutableStateOf<HospitalAppointment?>(null) }
-    var showDailyEntryDialog by remember { mutableStateOf(false) }
-    var editingDailyEntry by remember { mutableStateOf<DailyEntry?>(null) }
-    var dailyEntryKind by remember { mutableStateOf("건강 일기") }
-    var selectedEntryTab by remember { mutableStateOf("병원예약") }
-    var dailyEntryDeleteTarget by remember { mutableStateOf<DailyEntry?>(null) }
+    var appointmentSection by remember { mutableStateOf("예정 일정") }
     var selectedAppointmentDate by remember { mutableStateOf(SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date())) }
-    var showDateEntryActions by remember { mutableStateOf(false) }
-    var showMonthRecords by remember { mutableStateOf(false) }
-    var selectedMonthKey by remember { mutableStateOf("") }
     var appointmentInitialDate by remember { mutableStateOf<String?>(null) }
     var appointmentDeleteTarget by remember { mutableStateOf<HospitalAppointment?>(null) }
     var showRecordDialog by remember { mutableStateOf(false) }
@@ -501,14 +411,7 @@ fun EasyHealthApp(context: Context) {
             override fun onDevices(devices: List<MeterCandidate>) { bluetoothCandidates = devices }
             override fun onConnected(device: MeterCandidate) {
                 activeBluetoothName = device.name
-                val normalizedName = device.name.lowercase()
-                val model = when {
-                    normalizedName.contains("caresens") || normalizedName.contains("i-sens") || normalizedName.contains("isens") -> "CareSens Dual"
-                    normalizedName.contains("contour") -> "Contour Plus ONE"
-                    normalizedName.contains("omron") -> "OMRON HEM-7140T1"
-                    normalizedName.contains("cas") || normalizedName.contains("bfa") -> "CAS BFA-S12"
-                    else -> device.name
-                }
+                val model = if (device.name.lowercase().contains("caresens")) "CareSens Dual" else "Contour Plus ONE"
                 if (!registeredDevices.contains(model)) registeredDevices.add(model)
                 prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString()).apply()
                 val saved = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
@@ -525,25 +428,17 @@ fun EasyHealthApp(context: Context) {
             }
             override fun onReadings(readings: List<MeterReading>) {
                 var imported = 0
-                readings.sortedBy { it.timestamp }.forEach { reading ->
+                readings.forEach { reading ->
                     val deviceName = activeBluetoothName
                     val externalId = "$deviceName:${reading.sequence}:${reading.timestamp}"
-                    if (records.none { it.person == selectedPerson && it.externalId == externalId }) {
+                    if (records.none { it.externalId == externalId }) {
                         records.add(VitalRecord(UUID.randomUUID().toString(), selectedPerson, reading.type,
                             reading.value, reading.timestamp, deviceName, "", externalId))
                         imported++
                     }
                 }
                 persistRecords(context, records)
-                val latest = readings.maxByOrNull { it.timestamp }
-                val latestSaved = latest?.let { reading ->
-                    val externalId = "$activeBluetoothName:${reading.sequence}:${reading.timestamp}"
-                    records.any { it.person == selectedPerson && it.externalId == externalId }
-                } ?: false
-                val latestLabel = latest?.let {
-                    "${it.value} · ${SimpleDateFormat("MM.dd HH:mm", Locale.KOREA).format(Date(it.timestamp))}"
-                } ?: "없음"
-                bluetoothStatus = "기기 기록 ${readings.size}건 확인 · 신규 ${imported}건 저장 · 최신값 ${latestLabel} · 마지막 기록 ${if (latestSaved) "저장 확인" else "확인 필요"}"
+                bluetoothStatus = "${imported}건의 측정 기록을 가져왔습니다."
                 android.widget.Toast.makeText(context, bluetoothStatus, android.widget.Toast.LENGTH_LONG).show()
             }
             override fun onError(message: String) { bluetoothStatus = message }
@@ -634,7 +529,6 @@ fun EasyHealthApp(context: Context) {
                     transferServerActive = false
                     transferStartPending = false
                     discoverabilityRequestPending = false
-                    receiverServerStartRequested = false
                 }
             }
         }
@@ -683,8 +577,7 @@ fun EasyHealthApp(context: Context) {
             android.bluetooth.BluetoothAdapter.SCAN_MODE_NONE
         }
         Log.i("EasyHealthTransfer", "Discoverability ActivityResult callback entered; resultCode=${result.resultCode}, dataAction=${result.data?.action}, scanMode=$scanMode")
-        // Do not reset transferServerActive here: the scan-mode broadcast may have
-        // started the RFCOMM server before this ActivityResult callback arrives.
+        transferServerActive = false
         if (result.resultCode > 0) {
             startReceiverServerOnce("activity-result")
         } else {
@@ -778,15 +671,6 @@ fun EasyHealthApp(context: Context) {
         }
     }
     fun requestTransferPermissions() {
-        // Open the search surface before requesting permissions. If Android denies a permission
-        // or the tablet's permission flow differs, the user still sees the actionable search/error UI.
-        if (transferMode == "보내기") {
-            transferTarget = null
-            transferPeers = emptyList()
-            transferSearching = true
-            showTransferBluetoothSearch = true
-            transferStatus = "블루투스 권한을 확인하고 주변 기기를 검색합니다."
-        }
         val required = if (android.os.Build.VERSION.SDK_INT >= 31) {
             if (transferMode == "보내기")
                 arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
@@ -799,93 +683,35 @@ fun EasyHealthApp(context: Context) {
         else transferPermissionLauncher.launch(missing.toTypedArray())
     }
     DisposableEffect(Unit) { onDispose { bluetoothClient.close(); recordTransfer.close() } }
-    var showAppInfo by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(2_000)
-        showAppInfo = false
-    }
+    var showAppInfo by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var ownerNameInput by remember { mutableStateOf(prefs.getString("owner_name", "") ?: "") }
     var showOwnerSetup by remember { mutableStateOf(ownerNameInput.isBlank()) }
-    LaunchedEffect(selectedPerson, showOwnerSetup) {
-        if (!showOwnerSetup) {
-            val profile = personProfiles[selectedPerson] ?: PersonProfile(selectedPerson).also { personProfiles[selectedPerson] = it }
-            if (!hasRequiredProfile(profile)) personEditing = profile
-        }
-    }
     var deleteTarget by remember { mutableStateOf<VitalRecord?>(null) }
     var reportPeriod by remember { mutableStateOf((prefs.getString("last_report_period", "1개월") ?: "1개월").let { when (it) { "월간" -> "1개월"; "분기별" -> "3개월"; else -> it } }) }
-    val vitalReportPeriods = remember { mutableStateMapOf<String, String>() }
     var selectedReportVital by remember { mutableStateOf(prefs.getString("last_report_vital", "혈당") ?: "혈당") }
     var deviceHelpTarget by remember { mutableStateOf<String?>(null) }
     val dateFormat = remember { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA) }
     val personRecords = records.filter { it.person == selectedPerson }.sortedByDescending { it.timestamp }
     val selectedProfile = personProfiles[selectedPerson] ?: PersonProfile(selectedPerson)
-    val activeTypes = devices.filter { registeredDevices.contains(it.first) }.flatMap { it.second }.distinct()
+    val activeTypes = devices.filter { enabledDevices.contains(it.first) && registeredDevices.contains(it.first) }.flatMap { it.second }.distinct()
     // 리포트는 초기 화면 표시 설정과 분리하고, 등록된 기기의 측정 항목을 자동 포함합니다.
     val reportEnabledTypes = devices.filter { registeredDevices.contains(it.first) }.flatMap { it.second }.distinct()
     val reportRecords = personRecords.filter { reportEnabledTypes.contains(it.type) }
     val availableReportTypes = listOf("혈당", "혈압", "체온", "체중", "체지방률", "골격근량", "BMI", "호흡수", "산소포화도", "심전도", "케톤", "식사", "운동", "수면", "특이사항", "맥박").filter { reportEnabledTypes.contains(it) }
     if (availableReportTypes.isNotEmpty() && selectedReportVital !in availableReportTypes) selectedReportVital = availableReportTypes.first()
     val now = System.currentTimeMillis()
-    val reportGlucoseRecords = personRecords.filter { it.type == "혈당" && it.timestamp <= now }
-    val latestGlucoseTimestamp = reportGlucoseRecords.maxOfOrNull { it.timestamp } ?: now
-    // 기준일은 마지막 실제 혈당 측정일의 끝으로 고정해 기록/리포트가 같은 90일 창을 사용합니다.
-    val a1cReferenceEnd = Calendar.getInstance().apply {
-        timeInMillis = latestGlucoseTimestamp
-        set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59)
-        set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
+    val reportStart = Calendar.getInstance().apply {
+        timeInMillis = now
+        when (reportPeriod) {
+            "1주일" -> add(Calendar.DAY_OF_YEAR, -7)
+            "1개월" -> add(Calendar.MONTH, -1)
+            "3개월" -> add(Calendar.MONTH, -3)
+        }
     }.timeInMillis
-    val a1cSchedule = GlucoseDailySchedule(
-        wakeTime = selectedProfile.wakeTime,
-        breakfastTime = selectedProfile.breakfastTime,
-        lunchTime = selectedProfile.lunchTime,
-        dinnerTime = selectedProfile.dinnerTime,
-        bedtime = selectedProfile.bedtime
-    )
-    // 1.58 experimental model: auto-tag actual readings into eight daily slots,
-    // fill missing slots from actual personal history, then apply a 30-day
-    // exponential recency half-life. Record and every report share this function.
-    val a1cWindowMillis = 90L * 24L * 60L * 60L * 1000L
-    fun calculateActualReadingA1c(periodEnd: Long): TimeWeightedGlucoseEstimate? =
-        calculateSlotBasedGlucoseEstimate(
-            records = reportGlucoseRecords,
-            endMillis = periodEnd,
-            schedule = a1cSchedule
-        )?.estimate
-    val timeWeightedA1cEstimate = calculateActualReadingA1c(a1cReferenceEnd)
-    val a1cReportPeriod = vitalReportPeriods["혈당"] ?: reportPeriod
-    val reportA1cPoints: List<Pair<String, TimeWeightedGlucoseEstimate?>> = when (a1cReportPeriod) {
-        "1개월" -> (0..3).map { weekOffset ->
-            val periodEnd = a1cReferenceEnd - weekOffset * 7L * 24L * 60L * 60L * 1000L
-            val label = "~ " + SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date(periodEnd))
-            label to calculateActualReadingA1c(periodEnd)
-        }
-        "3개월" -> (0..2).map { monthOffset ->
-            val periodEnd = Calendar.getInstance().apply {
-                timeInMillis = a1cReferenceEnd
-                add(Calendar.MONTH, -monthOffset)
-                if (monthOffset > 0) add(Calendar.DAY_OF_YEAR, -1)
-            }.timeInMillis
-            val label = "~ " + SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date(periodEnd))
-            label to calculateActualReadingA1c(periodEnd)
-        }
-        "전체" -> {
-            val points = mutableListOf<Pair<String, TimeWeightedGlucoseEstimate?>>()
-            var periodEnd = a1cReferenceEnd
-            val earliest = reportGlucoseRecords.minOfOrNull { it.timestamp } ?: latestGlucoseTimestamp
-            while (periodEnd >= earliest) {
-                val label = "~ " + SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date(periodEnd))
-                points.add(label to calculateActualReadingA1c(periodEnd))
-                periodEnd -= a1cWindowMillis
-            }
-            points
-        }
-        else -> listOf(
-            "~ " + SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date(latestGlucoseTimestamp)) to
-                timeWeightedA1cEstimate
-        )
-    }
+    val periodRecords = if (reportPeriod == "전체") reportRecords else reportRecords.filter { it.timestamp in reportStart..now }
+    // 초기 화면과 건강 리포트는 동일한 최근 90일 시간 가중 추정 결과를 사용합니다.
+    val timeWeightedA1cEstimate = calculateTimeWeightedGlucoseEstimate(personRecords, now, selectedProfile)
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Green, secondary = Green, background = Color(0xFFF4F8F5), surface = Color.White)) {
         Scaffold(
@@ -893,7 +719,7 @@ fun EasyHealthApp(context: Context) {
                 var swipeDistance = 0f
                 detectHorizontalDragGestures(
                     onDragEnd = {
-                        val tabs = listOf("기록", "리포트", "일정·일기", "기기 설정")
+                        val tabs = listOf("기록", "리포트", "병원 일정", "기기 설정")
                         val index = tabs.indexOf(tab)
                         if (swipeDistance < -90f && index < tabs.lastIndex) tab = tabs[index + 1]
                         if (swipeDistance > 90f && index > 0) tab = tabs[index - 1]
@@ -933,13 +759,13 @@ fun EasyHealthApp(context: Context) {
             },
             bottomBar = {
                 NavigationBar(containerColor = Color.White) {
-                    listOf("기록", "리포트", "일정·일기", "기기 설정").forEach { name ->
+                    listOf("기록", "리포트", "병원 일정", "기기 설정").forEach { name ->
                         NavigationBarItem(selected = tab == name, onClick = { tab = name },
                             icon = {
                                 when (name) {
                                     "기록" -> Icon(Icons.Default.MonitorHeart, contentDescription = "기록")
                                     "리포트" -> Icon(Icons.Default.Assessment, contentDescription = "리포트")
-                                    "일정·일기" -> Box(Modifier.size(24.dp)) {
+                                    "병원 일정" -> Box(Modifier.size(24.dp)) {
                                         Icon(Icons.Default.CalendarMonth, contentDescription = "병원 일정", modifier = Modifier.align(Alignment.Center))
                                         Icon(Icons.Default.MedicalServices, contentDescription = null, modifier = Modifier.align(Alignment.BottomEnd).size(11.dp))
                                     }
@@ -981,11 +807,11 @@ fun EasyHealthApp(context: Context) {
                                             }
                                             Text(
                                                 timeWeightedA1cEstimate?.let {
-                                                    "실측 ${it.measurementCount}회 · 보정 ${it.estimatedSlotCount}칸 · 시간대 ${it.representedSlotCount}/8개"
+                                                    "측정 ${it.measurementCount}회 · 반영 ${String.format(Locale.KOREA, "%.1f", it.coveredHours)}시간 · 기간 ${SimpleDateFormat("MM.dd", Locale.KOREA).format(Date(it.firstTimestamp))}~${SimpleDateFormat("MM.dd", Locale.KOREA).format(Date(it.lastTimestamp))}"
                                                 } ?: "기록량 부족 또는 긴 공백으로 추정 불가",
                                                 color = Color.Gray, fontSize = 7.sp, lineHeight = 8.sp
                                             )
-                                            Text("최근 90일 시간대별 보정·최근 혈당 가중 추정 · 실제 검사값 아님", color = Color.Gray, fontSize = 7.sp, lineHeight = 8.sp)
+                                            Text("최근 90일 시간 가중 추정 · 실제 검사값 아님", color = Color.Gray, fontSize = 7.sp, lineHeight = 8.sp)
                                         }
                                     }
                                 }
@@ -1065,10 +891,26 @@ fun EasyHealthApp(context: Context) {
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { showDeviceInfo = true }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-                            Icon(Icons.Default.Bluetooth, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(3.dp)); Text("측정값 자동 가져오기", fontSize = 9.sp, lineHeight = 11.sp)
+                            Icon(Icons.Default.Bluetooth, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(3.dp)); Text("블루투스 자동 가져오기", fontSize = 9.sp, lineHeight = 11.sp)
                         }
-                        OutlinedButton(onClick = { transferMode = "보내기"; showTransferDialog = true; transferStatus = "전송할 사용자와 기간을 선택해 주세요." }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("데이터 보내기", fontSize = 9.sp) }
-                        OutlinedButton(onClick = { transferMode = "가져오기"; showTransferDialog = true; transferStatus = "가져올 준비를 해 주세요." }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("데이터 가져오기", fontSize = 9.sp) }
+                        OutlinedButton(onClick = {
+                            transferMode = "보내기"
+                            transferTarget = null
+                            transferPeers = emptyList()
+                            transferProgress = 0f
+                            showTransferDialog = true
+                            transferStatus = "내보낼 사용자와 날짜 기간을 선택해 주세요."
+                        }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("내보내기", fontSize = 10.sp) }
+                        OutlinedButton(onClick = {
+                            transferMode = "가져오기"
+                            transferProgress = 0f
+                            transferServerActive = false
+                            transferStartPending = false
+                            discoverabilityRequestPending = false
+                            receiverServerStartRequested = false
+                            showTransferDialog = true
+                            transferStatus = "가져오기를 시작하려면 검색 허용 및 수신 대기를 눌러 주세요."
+                        }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("가져오기", fontSize = 10.sp) }
                     }
                     if (personRecords.isEmpty()) {
                         Text("이 대상자의 측정 기록이 없습니다.", color = Color.Gray, modifier = Modifier.padding(12.dp))
@@ -1104,204 +946,50 @@ fun EasyHealthApp(context: Context) {
                         }
                     }
                 }
-                "일정·일기" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("일정 · 일기", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Text("날짜를 선택하면 새 기록을 입력하고, 해당 날짜의 기록을 시간순으로 확인할 수 있습니다.", color = Color.Gray, fontSize = 13.sp)
-                    val appointmentDateCounts = appointments.map { normalizeScheduleDate(it.date) }.groupingBy { it }.eachCount()
-                    val healthDiaryDateCounts = dailyEntries.filter { it.kind == "건강 일기" }.map { normalizeScheduleDate(it.date) }.groupingBy { it }.eachCount()
-                    val memoDateCounts = dailyEntries.filter { it.kind != "건강 일기" }.map { normalizeScheduleDate(it.date) }.groupingBy { it }.eachCount()
-                    HospitalCalendar(
-                        selectedDate = selectedAppointmentDate,
-                        appointmentDateCounts = appointmentDateCounts,
-                        healthDiaryDateCounts = healthDiaryDateCounts,
-                        memoDateCounts = memoDateCounts,
-                        onMonthSelected = { year, month ->
-                            selectedMonthKey = String.format(Locale.KOREA, "%04d.%02d", year, month)
-                            selectedAppointmentDate = "$selectedMonthKey.01"
-                            showMonthRecords = true
-                            showDateEntryActions = false
-                        },
-                        onDateSelected = {
-                            selectedAppointmentDate = it
-                            showMonthRecords = false
-                            showDateEntryActions = true
-                            appointmentInitialDate = it
-                            editingAppointment = null
-                            editingDailyEntry = null
-                            showAppointmentDialog = false
-                            showDailyEntryDialog = false
-                        },
-                        onDateLongPressed = {
-                            selectedAppointmentDate = it
-                            showMonthRecords = false
-                            showDateEntryActions = true
-                            appointmentInitialDate = it
-                            editingAppointment = null
-                            editingDailyEntry = null
-                            if (selectedEntryTab == "건강일기") dailyEntryKind = "건강 일기"
-                            if (selectedEntryTab == "간단메모") dailyEntryKind = "간단 메모"
-                            showAppointmentDialog = false
-                            showDailyEntryDialog = true
+                "병원 일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("병원 방문 일정", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("진료 날짜와 시간을 등록하면 해당 시각에 휴대폰 알림을 보내드립니다.", color = Color.Gray, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("예정 일정", "지난 일정").forEach { section ->
+                            FilterChip(selected = appointmentSection == section, onClick = { appointmentSection = section }, label = { Text(section) })
                         }
-                    )
-                    if (showDateEntryActions || showMonthRecords) {
-                        if (showDateEntryActions) {
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF7F1)), shape = RoundedCornerShape(16.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("${selectedAppointmentDate} 새 기록 입력", color = Ink, fontWeight = FontWeight.Bold)
-                                ScrollableTabRow(
-                                    selectedTabIndex = listOf("병원예약", "건강일기", "간단메모").indexOf(selectedEntryTab).coerceAtLeast(0),
-                                    containerColor = Color.Transparent,
-                                    edgePadding = 0.dp
-                                ) {
-                                    listOf("병원예약", "건강일기", "간단메모").forEach { kind ->
-                                        Tab(
-                                            selected = selectedEntryTab == kind,
-                                            onClick = {
-                                                selectedEntryTab = kind
-                                                when (kind) {
-                                                    "병원예약" -> {
-                                                        appointmentInitialDate = selectedAppointmentDate
-                                                        editingAppointment = null
-                                                        showAppointmentDialog = true
-                                                    }
-                                                    "건강일기" -> {
-                                                        dailyEntryKind = "건강 일기"
-                                                        editingDailyEntry = null
-                                                        showDailyEntryDialog = true
-                                                    }
-                                                    else -> {
-                                                        dailyEntryKind = "간단 메모"
-                                                        editingDailyEntry = null
-                                                        showDailyEntryDialog = true
-                                                    }
-                                                }
-                                            },
-                                            text = { Text(kind, fontSize = 12.sp) }
-                                        )
-                                    }
+                    }
+                    val nowForAppointments = System.currentTimeMillis()
+                    val appointmentDateFormat = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA)
+                    val visibleDates = appointments.filter { a ->
+                        val at = try { appointmentDateFormat.parse("${a.date} ${a.time}")?.time ?: 0L } catch (_: Exception) { 0L }
+                        if (appointmentSection == "예정 일정") at >= nowForAppointments && a.status == "예정" else at < nowForAppointments || a.status != "예정"
+                    }.map { it.date }.toSet()
+                    HospitalCalendar(selectedDate = selectedAppointmentDate, markedDates = visibleDates, onDateSelected = { selectedAppointmentDate = it })
+                    Button(onClick = {
+                        appointmentInitialDate = selectedAppointmentDate
+                        editingAppointment = null
+                        showAppointmentDialog = true
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(if (appointmentSection == "예정 일정") "선택한 날짜에 예약 등록" else "선택한 날짜에 진료 메모 추가")
+                    }
+                    val visibleAppointments = appointments.filter { a ->
+                        val whenAt = try { appointmentDateFormat.parse("${a.date} ${a.time}")?.time ?: 0L } catch (_: Exception) { 0L }
+                        if (appointmentSection == "예정 일정") whenAt >= nowForAppointments && a.status == "예정" else whenAt < nowForAppointments || a.status != "예정"
+                    }.sortedBy { it.date + " " + it.time }
+                    if (visibleAppointments.isEmpty()) Text(if (appointmentSection == "예정 일정") "예정된 병원 일정이 없습니다." else "지난 병원 일정이 없습니다.", color = Color.Gray)
+                    else visibleAppointments.forEach { a ->
+                        Card(modifier = Modifier.fillMaxWidth().combinedClickable(
+                            onClick = { editingAppointment = a; showAppointmentDialog = true },
+                            onLongClick = { appointmentDeleteTarget = a }
+                        ), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(a.hospital, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Text(a.status, color = if (a.status == "예정") Green else Color.Gray, fontSize = 12.sp)
                                 }
-                            }
-                        }
-                        }
-                        data class DayTimelineItem(val date: String, val time: String, val appointment: HospitalAppointment? = null, val entry: DailyEntry? = null)
-                        val dayAppointments = appointments.filter {
-                            val date = normalizeScheduleDate(it.date)
-                            if (showMonthRecords) date.startsWith(selectedMonthKey) else date == normalizeScheduleDate(selectedAppointmentDate)
-                        }
-                        val dayEntries = dailyEntries.filter {
-                            val date = normalizeScheduleDate(it.date)
-                            if (showMonthRecords) date.startsWith(selectedMonthKey) else date == normalizeScheduleDate(selectedAppointmentDate)
-                        }
-                        val dayTimeline = (dayAppointments.map { DayTimelineItem(normalizeScheduleDate(it.date), it.time, appointment = it) } +
-                            dayEntries.map { DayTimelineItem(normalizeScheduleDate(it.date), it.time, entry = it) })
-                            .sortedWith(compareBy<DayTimelineItem> { it.date }.thenBy { it.time })
-                        Text(if (showMonthRecords) "${selectedMonthKey}월 전체 기록" else "${selectedAppointmentDate} 기록", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        if (dayTimeline.isEmpty()) {
-                            Text("이 날짜에는 아직 기록이 없습니다. 위에서 새 기록을 입력해 주세요.", color = Color.Gray, fontSize = 12.sp)
-                        }
-                        dayTimeline.forEach { item ->
-                            item.appointment?.let { a ->
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().combinedClickable(
-                                        onClick = {
-                                            editingAppointment = a
-                                            editingDailyEntry = null
-                                            selectedEntryTab = "병원예약"
-                                            appointmentInitialDate = a.date
-                                            showDailyEntryDialog = false
-                                            showAppointmentDialog = true
-                                        },
-                                        onLongClick = {
-                                            editingAppointment = a
-                                            editingDailyEntry = null
-                                            selectedEntryTab = "병원예약"
-                                            appointmentInitialDate = a.date
-                                            showDailyEntryDialog = false
-                                            showAppointmentDialog = true
-                                        }
-                                    ),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("병원 예약", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            Spacer(Modifier.weight(1f))
-                                            Text(if (showMonthRecords) "${item.date} ${a.time}" else a.time, color = Color.Gray, fontSize = 11.sp)
-                                        }
-                                        Text(a.hospital, color = Ink, fontWeight = FontWeight.SemiBold)
-                                        Text(a.memo.ifBlank { "진료 내용 미입력" }, color = Color.Gray, fontSize = 12.sp)
-                                        Text(if (a.reminderOffsets.isEmpty()) "알림 없음" else "예약 알림 설정됨", color = Color.Gray, fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                            item.entry?.let { entry ->
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().combinedClickable(
-                                        onClick = {
-                                            editingDailyEntry = entry
-                                            editingAppointment = null
-                                            dailyEntryKind = entry.kind
-                                            selectedEntryTab = if (entry.kind == "건강 일기") "건강일기" else "간단메모"
-                                            showAppointmentDialog = false
-                                            showDailyEntryDialog = true
-                                        },
-                                        onLongClick = {
-                                            editingDailyEntry = entry
-                                            editingAppointment = null
-                                            dailyEntryKind = entry.kind
-                                            selectedEntryTab = if (entry.kind == "건강 일기") "건강일기" else "간단메모"
-                                            showAppointmentDialog = false
-                                            showDailyEntryDialog = true
-                                        }
-                                    ),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(entry.kind, color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            Spacer(Modifier.weight(1f))
-                                            Text(if (showMonthRecords) "${item.date} ${entry.time}" else entry.time, color = Color.Gray, fontSize = 11.sp)
-                                        }
-                                        if (entry.title.isNotBlank()) Text(entry.title, color = Ink, fontWeight = FontWeight.SemiBold)
-                                        Text(entry.body, color = Color.Gray, fontSize = 12.sp)
-                                        if (entry.reminderMinutes != null) Text("알림 설정됨", color = Color.Gray, fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Text("기록이 있는 날짜", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        val recordDates = (appointments.map { normalizeScheduleDate(it.date) } + dailyEntries.map { normalizeScheduleDate(it.date) })
-                            .distinct()
-                            .sortedDescending()
-                        if (recordDates.isEmpty()) {
-                            Text("아직 등록된 기록이 없습니다. 달력에서 날짜를 선택해 새 기록을 입력할 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
-                        }
-                        recordDates.forEach { recordDate ->
-                            val appointmentCount = appointments.count { it.date == recordDate }
-                            val entryCount = dailyEntries.count { it.date == recordDate }
-                            Card(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    selectedAppointmentDate = recordDate
-                                    showMonthRecords = false
-                                    showDateEntryActions = true
-                                },
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(recordDate, color = Ink, fontWeight = FontWeight.Bold)
-                                        Text("병원 예약 ${appointmentCount}건 · 건강 일기/메모 ${entryCount}건", color = Color.Gray, fontSize = 11.sp)
-                                    }
-                                    Text("열기  ›", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
+                                Text("${a.date} ${a.time}", color = Green, fontWeight = FontWeight.Bold)
+                                if (a.memo.isNotBlank()) Text(a.memo, color = Color.Gray, fontSize = 12.sp)
                             }
                         }
                     }
+                    Text("짧게 누르면 수정, 길게 누르면 삭제 확인창이 열립니다.", color = Color.Gray, fontSize = 11.sp)
+
                 }
                 "리포트" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("건강 리포트", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -1309,37 +997,57 @@ fun EasyHealthApp(context: Context) {
                     val reportVitalTypes = listOf("혈당", "혈압", "체온", "체중", "체지방률", "골격근량", "BMI", "호흡수", "산소포화도", "심전도", "케톤", "식사", "운동", "수면", "특이사항", "맥박").filter { reportEnabledTypes.contains(it) }
                     if (reportVitalTypes.isNotEmpty()) {
                     }
+                    ScrollableTabRow(selectedTabIndex = listOf("1주일", "1개월", "3개월", "전체").indexOf(reportPeriod).coerceAtLeast(0), containerColor = Color.Transparent, edgePadding = 0.dp) {
+                        listOf("1주일", "1개월", "3개월", "전체").forEach { label ->
+                            Tab(selected = reportPeriod == label, onClick = {
+                                reportPeriod = label
+                                prefs.edit().putString("last_report_period", label).apply()
+                            }, text = { Text(label) })
+                        }
+                    }
+                    Text(when (reportPeriod) {
+                        "1주일" -> "현재부터 1주일 전까지"
+                        "1개월" -> "현재부터 1개월 전까지"
+                        "3개월" -> "현재부터 3개월 전까지"
+                        else -> "전체 기록 기준"
+                    }, color = Color.Gray, fontSize = 12.sp)
+                    if (reportEnabledTypes.contains("혈당")) {
+                        Card(colors = CardDefaults.cardColors(containerColor = PaleGreen), shape = RoundedCornerShape(16.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("당화혈색소 앱 추정치 · 최근 90일", color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    timeWeightedA1cEstimate?.let { String.format(Locale.KOREA, "%.1f%%", it.estimatedA1cPercent) } ?: "추정 불가",
+                                    color = timeWeightedA1cEstimate?.let { riskFor("당화혈색소 추정치", it.estimatedA1cPercent.toString(), selectedProfile).color } ?: Color.Gray,
+                                    fontSize = 24.sp, fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    timeWeightedA1cEstimate?.let {
+                                        "시간 가중 평균혈당 ${String.format(Locale.KOREA, "%.1f", it.averageMgDl)} mg/dL · 측정 ${it.measurementCount}회 · 유효 구간 ${String.format(Locale.KOREA, "%.1f", it.coveredHours)}시간 · 기간 ${SimpleDateFormat("MM.dd", Locale.KOREA).format(Date(it.firstTimestamp))}~${SimpleDateFormat("MM.dd", Locale.KOREA).format(Date(it.lastTimestamp))}"
+                                    } ?: "측정 기록 수, 기간 또는 유효 시간 구간이 부족합니다.",
+                                    color = Color.Gray, fontSize = 11.sp
+                                )
+                                Text("실제 검사실 당화혈색소가 아닌 참고용 추정치입니다.", color = Color.Gray, fontSize = 10.sp)
+                            }
+                        }
+                    }
                     if (reportVitalTypes.isEmpty()) {
                         Text("등록된 기기의 측정 기록이 쌓이면 여기에 표시됩니다.", color = Color.Gray)
                     } else {
                         // 바이탈별로 그래프와 요약만 표시합니다. 상세 측정 목록은 첫 화면과 중복되므로 제외합니다.
                         reportVitalTypes.forEach { vital ->
-                            val vitalPeriod = vitalReportPeriods[vital] ?: reportPeriod
-                            val vitalStart = Calendar.getInstance().apply {
-                                timeInMillis = now
-                                when (vitalPeriod) {
-                                    "1주일" -> add(Calendar.DAY_OF_YEAR, -7)
-                                    "1개월" -> add(Calendar.MONTH, -1)
-                                    "3개월" -> add(Calendar.MONTH, -3)
-                                }
-                            }.timeInMillis
-                            val vitalRows = reportRecords.filter { it.type == vital && (vitalPeriod == "전체" || it.timestamp in vitalStart..now) }.sortedBy { it.timestamp }
+                            val vitalRows = periodRecords.filter { it.type == vital }.sortedBy { it.timestamp }
                             val graphRows = vitalRows.mapNotNull { row ->
                                 val number = if (vital == "혈압") row.value.substringBefore("/").toDoubleOrNull() else row.value.toDoubleOrNull()
                                 number?.let { row to it }
                             }
                             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ScrollableTabRow(selectedTabIndex = listOf("1주일", "1개월", "3개월", "전체").indexOf(vitalPeriod).coerceAtLeast(0), containerColor = Color.Transparent, edgePadding = 0.dp) {
-                                        listOf("1주일", "1개월", "3개월", "전체").forEach { label ->
-                                            Tab(selected = vitalPeriod == label, onClick = { vitalReportPeriods[vital] = label }, text = { Text(label, fontSize = 11.sp) })
-                                        }
-                                    }
+                                    Text(vital + " 측정 추이 · 총 " + vitalRows.size + "회", color = Ink, fontWeight = FontWeight.SemiBold)
                                     if (graphRows.isEmpty()) {
                                         Text("그래프로 표시할 숫자 측정값이 없습니다.", color = Color.Gray, fontSize = 12.sp)
                                     } else {
                                         Text("Y축 · 측정값 (" + (units[vital]?.ifBlank { "단위 없음" } ?: "측정값") + ")     X축 · 측정 날짜", color = Color.Gray, fontSize = 10.sp)
-                                        val graphCanvasWidth = when (vitalPeriod) {
+                                        val graphCanvasWidth = when (reportPeriod) {
                                             "전체" -> maxOf(360.dp, (graphRows.size * 2.5f).dp)
                                             "3개월" -> maxOf(360.dp, (graphRows.size * 5).dp)
                                             "1개월" -> maxOf(420.dp, (graphRows.size * 8).dp)
@@ -1357,7 +1065,7 @@ fun EasyHealthApp(context: Context) {
                                             val right = size.width - 8.dp.toPx()
                                             val top = 8.dp.toPx()
                                             val bottom = size.height - 27.dp.toPx()
-                                            val graphStart = if (vitalPeriod == "전체") graphRows.first().first.timestamp else vitalStart
+                                            val graphStart = if (reportPeriod == "전체") graphRows.first().first.timestamp else reportStart
                                             val graphEnd = now.coerceAtLeast(graphStart + 1L)
                                             fun xFor(index: Int): Float {
                                                 val timestamp = graphRows[index].first.timestamp
@@ -1380,7 +1088,7 @@ fun EasyHealthApp(context: Context) {
                                             }
                                             val points = graphRows.mapIndexed { index, pair -> Offset(xFor(index), yFor(pair.second.coerceIn(minV, maxV))) }
                                             for (i in 0 until points.lastIndex) drawLine(Color.Gray.copy(alpha = 0.65f), points[i], points[i + 1], strokeWidth = 1.5.dp.toPx())
-                                            points.forEachIndexed { index, point -> drawCircle(riskFor(vital, graphRows[index].first.value, selectedProfile).color, radius = if (vitalPeriod == "전체" || vitalPeriod == "3개월") 2.3.dp.toPx() else 3.dp.toPx(), center = point) }
+                                            points.forEachIndexed { index, point -> drawCircle(riskFor(vital, graphRows[index].first.value, selectedProfile).color, radius = if (reportPeriod == "전체" || reportPeriod == "3개월") 2.3.dp.toPx() else 3.dp.toPx(), center = point) }
                                             val datePaint = android.graphics.Paint().apply { color = android.graphics.Color.DKGRAY; textSize = 9.dp.toPx(); textAlign = android.graphics.Paint.Align.CENTER }
                                             listOf(0, graphRows.size / 2, graphRows.lastIndex).distinct().forEach { index ->
                                                 val date = SimpleDateFormat("MM.dd", Locale.KOREA).format(Date(graphRows[index].first.timestamp))
@@ -1391,7 +1099,6 @@ fun EasyHealthApp(context: Context) {
                                     }
                                 }
                             }
-                            Text("$vital 측정 추이 · 전체 총 ${if (vital == "혈당") reportGlucoseRecords.size else vitalRows.size}회", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             val numericValues = if (vital == "혈당") glucoseMeasurementGroups(vitalRows).map { it.average } else vitalRows.mapNotNull { it.value.toDoubleOrNull() }
                             val summaryCount = if (vital == "혈당") glucoseMeasurementGroups(vitalRows).size else vitalRows.size
                             Card(colors = CardDefaults.cardColors(containerColor = PaleGreen), shape = RoundedCornerShape(18.dp)) {
@@ -1413,35 +1120,33 @@ fun EasyHealthApp(context: Context) {
                                         Text("전체 평균 ${String.format(Locale.KOREA, "%.1f", overallAverage)} mg/dL", color = riskFor(vital, overallAverage.toString(), selectedProfile).color, fontWeight = FontWeight.Bold, fontSize = 23.sp)
                                         Text("기간별 평균 · 같은 시간대의 연속 측정은 한 번으로 묶어 계산", color = Ink, fontSize = 11.sp)
                                         val glucoseChunkRanges = mutableListOf<Pair<Long, Long>>()
-                                        val latestGlucoseDate = latestGlucoseTimestamp
-                                        if (vitalPeriod == "1개월") {
+                                        if (reportPeriod == "1개월") {
                                             for (index in 0 until 4) {
-                                                val end = latestGlucoseDate - index * 7L * 86400000L
+                                                val end = now - index * 7L * 86400000L
                                                 glucoseChunkRanges.add((end - 7L * 86400000L) to end)
                                             }
-                                        } else if (vitalPeriod == "3개월") {
+                                        } else if (reportPeriod == "3개월") {
+                                            val endCalendar = Calendar.getInstance().apply { timeInMillis = now }
                                             for (index in 0 until 3) {
-                                                val end = Calendar.getInstance().apply {
-                                                    timeInMillis = latestGlucoseDate
-                                                    add(Calendar.MONTH, -index)
-                                                }.timeInMillis
-                                                val start = Calendar.getInstance().apply {
-                                                    timeInMillis = end
-                                                    add(Calendar.MONTH, -1)
-                                                }.timeInMillis
-                                                glucoseChunkRanges.add(start to end)
+                                                val end = endCalendar.timeInMillis
+                                                val startCalendar = (endCalendar.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
+                                                glucoseChunkRanges.add(startCalendar.timeInMillis to end)
+                                                endCalendar.add(Calendar.MONTH, -1)
                                             }
-                                        } else if (vitalPeriod == "전체") {
-                                            var end = latestGlucoseDate
-                                            val firstTimestamp = reportGlucoseRecords.minOfOrNull { it.timestamp } ?: latestGlucoseDate
-                                            while (end >= firstTimestamp) {
-                                                val start = end - 90L * 86400000L
+                                        } else if (reportPeriod == "전체") {
+                                            val firstTimestamp = vitalRows.minOf { it.timestamp }
+                                            val endCalendar = Calendar.getInstance().apply { timeInMillis = now }
+                                            while (true) {
+                                                val end = endCalendar.timeInMillis
+                                                val startCalendar = (endCalendar.clone() as Calendar).apply { add(Calendar.MONTH, -3) }
+                                                val start = startCalendar.timeInMillis
                                                 glucoseChunkRanges.add(start to end)
-                                                end = start
+                                                if (start <= firstTimestamp) break
+                                                endCalendar.add(Calendar.MONTH, -3)
                                             }
                                         }
                                         if (glucoseChunkRanges.isNotEmpty()) {
-                                            glucoseChunkRanges.forEach { (rangeStart, rangeEnd) ->
+                                            glucoseChunkRanges.asReversed().forEach { (rangeStart, rangeEnd) ->
                                                 val chunkGroups = glucoseMeasurementGroups(vitalRows.filter { it.timestamp >= rangeStart && it.timestamp < rangeEnd })
                                                 val chunkValues = chunkGroups.map { it.average }
                                                 val startLabel = SimpleDateFormat("MM.dd", Locale.KOREA).format(Date(rangeStart))
@@ -1460,26 +1165,6 @@ fun EasyHealthApp(context: Context) {
                                     } else {
                                         Text("총 ${vitalRows.size}건", color = Green, fontWeight = FontWeight.Bold, fontSize = 23.sp)
                                     }
-                                    if (vital == "혈당") {
-                                        HorizontalDivider(color = Color(0xFFD5E8D9), modifier = Modifier.padding(vertical = 5.dp))
-                                        Text("당화혈색소 추정", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                        if (reportA1cPoints.isEmpty()) Text("혈당 측정 기록이 없습니다.", color = Color.Gray, fontSize = 12.sp)
-                                        reportA1cPoints.forEach { (periodLabel, estimate) ->
-                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(periodLabel, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.weight(0.85f))
-                                                Text(estimate?.let { "평균 ${String.format(Locale.KOREA, "%.1f", it.averageMgDl)}" } ?: "평균 --",
-                                                    color = Color.Gray, fontSize = 10.sp, modifier = Modifier.weight(0.9f))
-                                                Text(estimate?.let { "${it.measurementCount}회" } ?: "--회",
-                                                    color = Color.Gray, fontSize = 10.sp, modifier = Modifier.weight(0.45f))
-                                                Text(estimate?.let { String.format(Locale.KOREA, "%.1f%%", it.estimatedA1cPercent) } ?: "--",
-                                                    color = estimate?.let { riskFor("당화혈색소 추정치", it.estimatedA1cPercent.toString(), selectedProfile).color } ?: Color.Gray,
-                                                    fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                        Text("기록 탭과 같은 시간대별 보정 계산 · 실제 검사실 수치가 아닌 참고용 추정치", color = Color.Gray, fontSize = 10.sp)
-                                    }
                                     vitalRows.lastOrNull()?.let { Text("최근 측정: ${dateFormat.format(Date(it.timestamp))}", color = Color.Gray, fontSize = 11.sp) }
                                 }
                             }
@@ -1487,34 +1172,39 @@ fun EasyHealthApp(context: Context) {
                     }
                     
                 }
-                else -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("기기 설정", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Button(onClick = { showRegisterDeviceDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("기기 등록")
+                    }
                     if (registeredDevices.isEmpty()) {
-                        Text("등록된 기기가 없습니다.", color = Color.Gray, modifier = Modifier.padding(vertical = 18.dp))
+                        Text("등록된 기기가 없습니다. 기기 등록 버튼을 눌러 추가해 주세요.", color = Color.Gray, modifier = Modifier.padding(vertical = 18.dp))
                     } else {
-                        val savedMetersForSettings = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
                         devices.filter { it.first in registeredDevices }.forEach { device ->
-                            val hasBluetoothAddress = (0 until savedMetersForSettings.length()).any { index ->
-                                savedMetersForSettings.optJSONObject(index)?.optString("model") == device.first
-                            }
                             Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.combinedClickable(onClick = { deviceHelpTarget = device.first }, onLongClick = { deviceDeleteTarget = device.first })) {
+                                modifier = Modifier.combinedClickable(onClick = {
+                                    if (enabledDevices.contains(device.first)) enabledDevices.remove(device.first) else enabledDevices.add(device.first)
+                                    prefs.edit().putString("enabled_devices", JSONArray(enabledDevices).toString()).apply()
+                                }, onLongClick = { deviceDeleteTarget = device.first })) {
                                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Green, modifier = Modifier.padding(end = 10.dp))
-                                    Column(Modifier.weight(1f)) {
+                                    Checkbox(checked = enabledDevices.contains(device.first), onCheckedChange = { checked ->
+                                        if (checked && !enabledDevices.contains(device.first)) enabledDevices.add(device.first)
+                                        if (!checked) enabledDevices.remove(device.first)
+                                        prefs.edit().putString("enabled_devices", JSONArray(enabledDevices).toString()).apply()
+                                    })
+                                    Column {
                                         Text(device.first, color = Ink, fontWeight = FontWeight.SemiBold)
                                         Text(device.second.joinToString(" · "), color = Color.Gray, fontSize = 12.sp)
+                                        TextButton(onClick = { deviceHelpTarget = device.first }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
+                                            Text("연결 방법 보기", color = Green, fontSize = 11.sp)
+                                        }
                                     }
-                                    Text(if (hasBluetoothAddress) "연결 정보 저장됨" else "등록됨", color = if (hasBluetoothAddress) Green else Color.Gray, fontSize = 10.sp)
                                 }
                             }
                         }
-                        Text("등록된 기기를 길게 누르면 삭제 확인창이 열립니다. 삭제해도 기존 측정 기록은 보존됩니다.", color = Color.Gray, fontSize = 11.sp)
+                        Text("짧게 누르면 초기 화면에 표시할 항목을 바꾸고, 길게 누르면 등록 삭제 확인창이 열립니다.", color = Color.Gray, fontSize = 11.sp)
                     }
-                    Text("기기 추가를 누르면 등록된 기기와 새로 검색된 기기를 함께 확인할 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
-                    Button(onClick = { registerSelections.clear(); bluetoothCandidates = emptyList(); showRegisterDeviceDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("기기 추가")
-                    }
+                    Text("일반 기기는 측정기를 페어링 모드로 설정한 뒤 휴대폰 블루투스에서 검색·등록해 주세요. Contour Plus ONE과 CareSens Dual은 각 기기별 연결 방법을 확인할 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
@@ -1524,8 +1214,6 @@ fun EasyHealthApp(context: Context) {
     if (deviceHelpTarget != null) {
         val helpName = deviceHelpTarget!!
         val helpText = when (helpName) {
-            "OMRON HEM-7140T1" -> "오므론 혈압계입니다. 이 버전에서는 기기 등록과 혈압 기록 항목을 준비했습니다. Easy Health 직접 자동 수신은 BLE 데이터 규격 검증이 끝난 뒤 지원합니다.\n\n현재는 자동 수신을 지원한다고 표시하지 않습니다."
-            "CAS BFA-S12" -> "CAS 체성분 체중계입니다. 이 버전에서는 기기 등록과 체중·체성분 기록 항목을 준비했습니다. Easy Health 직접 자동 수신은 BLE 데이터 규격 검증이 끝난 뒤 지원합니다.\n\n현재는 자동 수신을 지원한다고 표시하지 않습니다."
             "Contour Plus ONE" -> "1. 측정기 전원을 끕니다.\n2. OK 버튼을 길게 눌러 블루투스 표시가 깜박이도록 합니다.\n3. Easy Health에서 기기 등록 → 블루투스 기기 찾기를 누릅니다.\n4. 검색된 Contour Plus ONE을 선택해 연결합니다."
             "CareSens Dual" -> "1. 측정기에서 S 버튼을 약 3초 누릅니다.\n2. YES → BT → PAIR 순서로 선택합니다.\n3. Easy Health에서 기기 등록 → 블루투스 기기 찾기를 누릅니다.\n4. 검색된 CareSens 기기를 선택하고 측정기 화면의 PIN 안내에 따라 연결합니다."
             else -> "1. 측정기를 켜고 블루투스 페어링 모드로 설정합니다.\n2. 휴대폰 설정의 블루투스에서 기기를 검색해 등록합니다.\n3. Easy Health의 기기 등록에서 해당 측정 항목을 활성화합니다.\n4. 자동 가져오기는 기기별 데이터 전송 방식이 지원되는 경우에 사용할 수 있습니다."
@@ -1535,88 +1223,14 @@ fun EasyHealthApp(context: Context) {
             confirmButton = { TextButton(onClick = { deviceHelpTarget = null }) { Text("확인") } })
     }
     if (showRegisterDeviceDialog) {
-        fun modelForBluetoothName(name: String): String {
-            val normalized = name.lowercase()
-            return when {
-                normalized.contains("contour") -> "Contour Plus ONE"
-                normalized.contains("caresens") || normalized.contains("i-sens") || normalized.contains("isens") -> "CareSens Dual"
-                normalized.contains("omron") -> "OMRON HEM-7140T1"
-                normalized.contains("cas") || normalized.contains("bfa") -> "CAS BFA-S12"
-                else -> name
-            }
-        }
-        val savedMetersForAdd = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
-        val newCandidates = bluetoothCandidates.filter { candidate ->
-            val model = modelForBluetoothName(candidate.name)
-            !registeredDevices.contains(model) && devices.any { it.first == model }
-        }
-        AlertDialog(onDismissRequest = { registerSelections.clear(); showRegisterDeviceDialog = false }, title = { Text("기기 추가") },
-            text = {
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("이미 등록된 기기", color = Ink, fontWeight = FontWeight.Bold)
-                    if (registeredDevices.isEmpty()) Text("등록된 기기가 없습니다.", color = Color.Gray, fontSize = 12.sp)
-                    registeredDevices.forEach { model ->
-                        Card(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { deviceHelpTarget = model }, onLongClick = { deviceDeleteTarget = model }),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF7FAF8))) {
-                            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(model, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("길게 누르면 삭제", color = Color.Gray, fontSize = 10.sp)
-                                }
-                                Text("등록됨", color = Green, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                    HorizontalDivider()
-                    Text("새로 검색된 기기", color = Ink, fontWeight = FontWeight.Bold)
-                    OutlinedButton(onClick = { bluetoothCandidates = emptyList(); bluetoothStatus = "주변 블루투스 측정기를 검색하고 있습니다."; requestBluetoothScan() },
-                        modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Bluetooth, null); Spacer(Modifier.width(6.dp)); Text("주변 기기 검색")
-                    }
-                    Text(bluetoothStatus, color = Color.Gray, fontSize = 11.sp)
-                    if (newCandidates.isEmpty()) {
-                        Text("검색된 새 측정기가 여기에 표시됩니다. 기기를 페어링 모드로 바꾼 뒤 검색해 주세요.", color = Color.Gray, fontSize = 11.sp)
-                    } else {
-                        newCandidates.forEach { candidate ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                if (registerSelections.contains(candidate.address)) registerSelections.remove(candidate.address)
-                                else registerSelections.add(candidate.address)
-                            }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = candidate.address in registerSelections, onCheckedChange = { checked ->
-                                    if (checked && candidate.address !in registerSelections) registerSelections.add(candidate.address)
-                                    if (!checked) registerSelections.remove(candidate.address)
-                                })
-                                Column(Modifier.weight(1f)) {
-                                    Text(modelForBluetoothName(candidate.name), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("${candidate.name} · ${candidate.address}", color = Color.Gray, fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
-                    Text("새 기기를 체크한 뒤 아래 추가 버튼을 누르면 등록됩니다. 혈당계의 측정값은 기록 탭에서 가져옵니다.", color = Color.Gray, fontSize = 11.sp)
+        AlertDialog(onDismissRequest = { showRegisterDeviceDialog = false }, title = { Text("기기 등록") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Contour Plus ONE: 전원을 끄고 OK 버튼을 파란 불이 깜박일 때까지 길게 누르세요. CareSens Dual: S 버튼을 3초 누르고 YES → BT → PAIR를 선택하세요. 측정기 화면의 PIN이 휴대폰에 표시되면 확인해 주세요.", color = Color.Gray, fontSize = 12.sp)
+                Button(onClick = { showBluetoothSearch = true; requestBluetoothScan() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Bluetooth, null); Spacer(Modifier.width(6.dp)); Text("블루투스 기기 찾기")
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val updatedMeters = JSONArray()
-                    for (i in 0 until savedMetersForAdd.length()) {
-                        val old = savedMetersForAdd.optJSONObject(i) ?: continue
-                        if (registerSelections.none { it == old.optString("address") }) updatedMeters.put(old)
-                    }
-                    newCandidates.filter { it.address in registerSelections }.forEach { candidate ->
-                        val model = modelForBluetoothName(candidate.name)
-                        if (model !in registeredDevices) registeredDevices.add(model)
-                        if (model !in enabledDevices) enabledDevices.add(model)
-                        updatedMeters.put(JSONObject().put("name", candidate.name).put("address", candidate.address).put("model", model))
-                    }
-                    prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString())
-                        .putString("enabled_devices", JSONArray(enabledDevices).toString())
-                        .putString("bluetooth_devices", updatedMeters.toString()).apply()
-                    registerSelections.clear()
-                    showRegisterDeviceDialog = false
-                }, enabled = newCandidates.any { it.address in registerSelections }) { Text("선택 기기 추가") }
-            },
-            dismissButton = { TextButton(onClick = { registerSelections.clear(); showRegisterDeviceDialog = false }) { Text("닫기") } })
+            } },
+            confirmButton = { TextButton(onClick = { showRegisterDeviceDialog = false }) { Text("닫기") } })
     }
     if (showBluetoothSearch) {
         AlertDialog(onDismissRequest = { bluetoothClient.stopScan(); showBluetoothSearch = false }, title = { Text("블루투스 기기 찾기") },
@@ -1645,12 +1259,8 @@ fun EasyHealthApp(context: Context) {
             text = { Text(target + " 기기를 삭제하시겠습니까?") },
             confirmButton = { TextButton(onClick = {
                 registeredDevices.remove(target); enabledDevices.remove(target)
-                val oldMeters = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
-                val keptMeters = JSONArray()
-                for (i in 0 until oldMeters.length()) { val item = oldMeters.optJSONObject(i) ?: continue; if (item.optString("model") != target) keptMeters.put(item) }
                 prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString())
-                    .putString("enabled_devices", JSONArray(enabledDevices).toString())
-                    .putString("bluetooth_devices", keptMeters.toString()).apply()
+                    .putString("enabled_devices", JSONArray(enabledDevices).toString()).apply()
                 deviceDeleteTarget = null
             }) { Text("삭제", color = Color.Red) } },
             dismissButton = { TextButton(onClick = { deviceDeleteTarget = null }) { Text("취소") } })
@@ -1698,33 +1308,12 @@ fun EasyHealthApp(context: Context) {
     if (showAppInfo) {
         Dialog(onDismissRequest = { showAppInfo = false }) {
             Surface(shape = RoundedCornerShape(22.dp), color = Color.White) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text("하루를 살더라도 건강하게", color = Green, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    // 1행: 앱 아이콘 + 앱 이름 + 버전
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Image(
-                            painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher),
-                            contentDescription = "Easy Health 앱 아이콘",
-                            modifier = Modifier.size(64.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Easy Health", color = Ink, fontWeight = FontWeight.Bold, fontSize = 23.sp)
-                            Text("버전 ${BuildConfig.VERSION_NAME}", color = Color.Gray, fontSize = 13.sp)
-                        }
-                    }
-                    // 2행: 실제 빌드 날짜
-                    Text("개발 날짜: ${BuildConfig.BUILD_DATE}", color = Color.Gray, fontSize = 12.sp)
-                    // 3행: build_standard 저장소의 공동 아이콘 + 제작자 표기
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Image(
-                            painter = androidx.compose.ui.res.painterResource(id = R.drawable.js_logo),
-                            contentDescription = "Ryoo Jaesang과 최피디 공동 아이콘",
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Text("Ryoo Jaesang & 최피디", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Image(painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_launcher), contentDescription = "Easy Health 앱 아이콘", modifier = Modifier.size(76.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Easy Health", color = Ink, fontWeight = FontWeight.Bold, fontSize = 25.sp)
+                        Text("버전 ${BuildConfig.VERSION_NAME}", color = Color.Gray, fontSize = 12.sp)
+                        Text("Ryoo Jaesang & 최피디", color = Ink, fontSize = 14.sp)
                     }
                 }
             }
@@ -1744,100 +1333,32 @@ fun EasyHealthApp(context: Context) {
                     Text("기기 설정에서 측정기기를 등록하고 연결 상태를 확인합니다. 블루투스 자동 가져오기를 누른 뒤 기기를 선택하면 측정값을 가져올 수 있습니다. 기기별 연결 방법도 확인할 수 있습니다.")
                     Text("4. 건강 리포트", fontWeight = FontWeight.Bold, color = Ink)
                     Text("리포트 화면에서 1주일, 1개월, 3개월 또는 전체 기간의 기록을 확인할 수 있습니다. 필요한 건강 항목을 선택해 평균, 최고·최저값과 측정 추이를 살펴보세요.")
-                    Text("5. 일정 · 일기", fontWeight = FontWeight.Bold, color = Ink)
-                    Text("날짜별 병원 예약, 건강 일기, 간단 메모를 등록하고 편집할 수 있습니다.")
+                    Text("5. 병원 일정", fontWeight = FontWeight.Bold, color = Ink)
+                    Text("병원 일정에서 방문 날짜와 시간을 등록하고 메모를 남길 수 있습니다.")
                     Text("참고: 화면의 색상과 기준은 일반적인 참고 정보이며 의료진의 진단을 대신하지 않습니다. 측정 조건과 개인별 목표에 따라 해석이 달라질 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
                 }
             },
             confirmButton = { TextButton(onClick = { showHelpDialog = false }) { Text("닫기") } }
         )
     }
-    if (showAppointmentDialog || showDailyEntryDialog) {
-        ScheduleEntryDialog(
-            existingAppointment = editingAppointment.takeIf { showAppointmentDialog },
-            existingDailyEntry = editingDailyEntry.takeIf { showDailyEntryDialog },
-            initialDate = appointmentInitialDate ?: selectedAppointmentDate,
-            initialKind = if (showAppointmentDialog) "병원예약" else selectedEntryTab,
-            onDismiss = {
-                showAppointmentDialog = false
-                showDailyEntryDialog = false
-                appointmentInitialDate = null
-                editingAppointment = null
-                editingDailyEntry = null
-            },
-            onKindChange = { kind ->
-                selectedEntryTab = kind
-                if (kind == "건강일기") dailyEntryKind = "건강 일기"
-                if (kind == "간단메모") dailyEntryKind = "간단 메모"
-            },
-            onSaveAppointment = { hospital, date, time, memo, reminderOffsets ->
+    if (showAppointmentDialog) {
+        AppointmentDialog(existing = editingAppointment, initialDate = appointmentInitialDate, initialStatus = if (appointmentSection == "지난 일정") "진료 완료" else "예정", onDismiss = { showAppointmentDialog = false; appointmentInitialDate = null },
+            onSave = { hospital, date, time, memo, status ->
                 val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
                 val parsed = try { fmt.parse("$date $time") } catch (_: Exception) { null }
-                val currentEditing = editingAppointment?.takeIf { selectedEntryTab == "병원예약" }
-                if (hospital.isNotBlank() && parsed != null && (currentEditing != null || parsed.time > System.currentTimeMillis())) {
-                    currentEditing?.let { cancelAppointmentReminder(context, it.id); appointments.removeAll { old -> old.id == it.id } }
-                    val eventDate = normalizeScheduleDate(date)
-                    val saved = HospitalAppointment(currentEditing?.id ?: (System.currentTimeMillis() % Int.MAX_VALUE).toInt(), hospital, eventDate, time, memo, "확인", reminderOffsets)
-                    appointments.add(saved)
-                    saveAppointments(context, appointments)
-                    scheduleAppointmentReminder(context, saved)
-                    selectedAppointmentDate = eventDate
+                if (hospital.isNotBlank() && parsed != null && (editingAppointment != null || appointmentSection == "지난 일정" || parsed.time > System.currentTimeMillis())) {
+                    editingAppointment?.let { cancelAppointmentReminder(context, it.id); appointments.removeAll { old -> old.id == it.id } }
+                    val saved = HospitalAppointment(editingAppointment?.id ?: (System.currentTimeMillis() % Int.MAX_VALUE).toInt(), hospital, date, time, memo, status)
+                    appointments.add(saved); saveAppointments(context, appointments); scheduleAppointmentReminder(context, saved)
+                    selectedAppointmentDate = date
                     appointmentInitialDate = null
                     if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                         (context as? Activity)?.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 701)
                     showAppointmentDialog = false
-                    showDailyEntryDialog = false
-                    editingAppointment = null
-                    editingDailyEntry = null
                 }
             },
-            onSaveDailyEntry = { date, time, title, body, reminderMinutes ->
-                val parsed = try { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }.parse("$date $time") } catch (_: Exception) { null }
-                val expectedTab = if (editingDailyEntry?.kind == "건강 일기") "건강일기" else "간단메모"
-                val currentEditing = editingDailyEntry?.takeIf { selectedEntryTab == expectedTab }
-                if (parsed != null && body.isNotBlank()) {
-                    currentEditing?.let { cancelDailyEntryReminder(context, it.id); dailyEntries.removeAll { old -> old.id == it.id } }
-                    val eventDate = normalizeScheduleDate(date)
-                    val saved = DailyEntry(currentEditing?.id ?: (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
-                        dailyEntryKind, eventDate, time, title, body, if (dailyEntryKind == "간단 메모") reminderMinutes else null)
-                    dailyEntries.add(saved)
-                    saveDailyEntries(context, dailyEntries)
-                    scheduleDailyEntryReminder(context, saved)
-                    selectedAppointmentDate = eventDate
-                    showAppointmentDialog = false
-                    showDailyEntryDialog = false
-                    editingAppointment = null
-                    editingDailyEntry = null
-                    appointmentInitialDate = null
-                    if (saved.reminderMinutes != null && android.os.Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                        (context as? Activity)?.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 702)
-                }
-            },
-            onDeleteAppointment = { appointment ->
-                appointmentDeleteTarget = appointment
-                editingAppointment = null
-                showAppointmentDialog = false
-                showDailyEntryDialog = false
-            },
-            onDeleteDailyEntry = { entry ->
-                dailyEntryDeleteTarget = entry
-                editingDailyEntry = null
-                showAppointmentDialog = false
-                showDailyEntryDialog = false
-            }
+            onDelete = { a -> appointmentDeleteTarget = a; showAppointmentDialog = false }
         )
-    }
-    dailyEntryDeleteTarget?.let { target ->
-        AlertDialog(onDismissRequest = { dailyEntryDeleteTarget = null }, title = { Text("기록 삭제") },
-            text = { Text("선택한 ${target.kind} 기록을 삭제하시겠습니까?") },
-            confirmButton = { TextButton(onClick = {
-                cancelDailyEntryReminder(context, target.id)
-                dailyEntries.removeAll { it.id == target.id }
-                saveDailyEntries(context, dailyEntries)
-                dailyEntryDeleteTarget = null
-            }) { Text("삭제", color = Color.Red) } },
-            dismissButton = { TextButton(onClick = { dailyEntryDeleteTarget = null }) { Text("취소") } })
     }
     appointmentDeleteTarget?.let { target ->
         AlertDialog(
@@ -1910,7 +1431,7 @@ fun EasyHealthApp(context: Context) {
             dismissButton = { TextButton(onClick = { showPeopleDialog = false }) { Text("닫기") } })
     }
     personEditing?.let { original ->
-        PersonProfileDialog(existing = original, required = !hasRequiredProfile(original), onDismiss = { personEditing = null }, onSave = { updated ->
+        PersonProfileDialog(existing = original, onDismiss = { personEditing = null }, onSave = { updated ->
             val oldName = original.name
             val newName = updated.name.trim()
             if (newName.isNotBlank() && (oldName.isBlank() || oldName == newName || !people.contains(newName))) {
@@ -1955,15 +1476,23 @@ fun EasyHealthApp(context: Context) {
     if (showTransferDialog) {
         AlertDialog(
             onDismissRequest = {
-                if (transferSearching) recordTransfer.cancelDiscovery()
-                if (transferServerActive || transferMode == "가져오기") recordTransfer.stopServer()
-                transferSearching = false
-                transferServerActive = false
-                transferStartPending = false
-                discoverabilityRequestPending = false
-                receiverServerStartRequested = false
-                showTransferBluetoothSearch = false
-                showTransferDialog = false
+                // 수신 권한 요청 또는 대기 중에는 바깥 터치/뒤로 가기로 창이 닫히지 않게 합니다.
+                if (transferMode == "가져오기" &&
+                    (discoverabilityRequestPending || transferStartPending || transferServerActive)) {
+                    transferStatus = if (transferServerActive)
+                        "수신 대기 중입니다. 종료하려면 '닫기'를 눌러 주세요."
+                    else "블루투스 검색 허용 또는 수신 서버 준비가 진행 중입니다."
+                } else {
+                    if (transferSearching) recordTransfer.cancelDiscovery()
+                    if (transferServerActive) recordTransfer.stopServer()
+                    transferSearching = false
+                    transferServerActive = false
+                    transferStartPending = false
+                    discoverabilityRequestPending = false
+                    receiverServerStartRequested = false
+                    showTransferBluetoothSearch = false
+                    showTransferDialog = false
+                }
             },
             title = { Text(if (transferMode == "보내기") "데이터 내보내기" else "데이터 가져오기") },
             text = {
@@ -2017,24 +1546,29 @@ fun EasyHealthApp(context: Context) {
                     }) { Text("기기 검색") }
                 } else {
                     TextButton(onClick = {
-                        if (transferServerActive || transferStartPending) {
+                        if (transferServerActive || transferStartPending || discoverabilityRequestPending) {
                             recordTransfer.stopServer()
                             transferServerActive = false
                             transferStartPending = false
                             discoverabilityRequestPending = false
                             receiverServerStartRequested = false
-                        } else requestTransferPermissions()
-                    }) { Text(if (transferServerActive || transferStartPending) "수신 대기 취소" else "가져오기 시작") }
+                            transferStatus = "수신 대기를 취소했습니다."
+                        } else {
+                            transferProgress = 0f
+                            requestTransferPermissions()
+                        }
+                    }) { Text(if (transferServerActive || transferStartPending || discoverabilityRequestPending) "수신 대기 취소" else "검색 허용 및 수신 대기") }
                 }
             },
             dismissButton = { TextButton(onClick = {
                 if (transferSearching) recordTransfer.cancelDiscovery()
-                if (transferServerActive || transferMode == "가져오기") recordTransfer.stopServer()
+                if (transferServerActive || transferStartPending || transferMode == "가져오기") recordTransfer.stopServer()
                 transferSearching = false
                 transferServerActive = false
                 transferStartPending = false
                 discoverabilityRequestPending = false
                 receiverServerStartRequested = false
+                showTransferBluetoothSearch = false
                 showTransferDialog = false
             }) { Text("닫기") } }
         )
@@ -2111,24 +1645,21 @@ fun EasyHealthApp(context: Context) {
     }
     if (showDeviceInfo) {
         val savedMeters = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
-        AlertDialog(onDismissRequest = { showDeviceInfo = false }, title = { Text("측정값 자동 가져오기") },
+        AlertDialog(onDismissRequest = { showDeviceInfo = false }, title = { Text("블루투스 자동 가져오기") },
             text = {
                 Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(bluetoothStatus, color = Color.Gray, fontSize = 12.sp)
                     if (savedMeters.length() == 0) Text("먼저 기기 설정에서 측정기를 등록해 주세요.")
                     for (i in 0 until savedMeters.length()) {
                         val item = savedMeters.optJSONObject(i) ?: continue
-                        val model = item.optString("model")
-                        val automaticImportSupported = model == "Contour Plus ONE" || model == "CareSens Dual"
-                        Card(Modifier.fillMaxWidth().then(if (automaticImportSupported) Modifier.clickable {
-                            bluetoothStatus = "${model} 연결 중입니다."
+                        Card(Modifier.fillMaxWidth().clickable {
+                            bluetoothStatus = "${item.optString("model")} 연결 중입니다."
                             bluetoothClient.connectAddress(item.optString("name"), item.optString("address"), bluetoothListener)
-                        } else Modifier)) {
+                        }) {
                             Column(Modifier.padding(10.dp)) {
-                                Text(model, color = Ink, fontWeight = FontWeight.SemiBold)
+                                Text(item.optString("model"), color = Ink, fontWeight = FontWeight.SemiBold)
                                 Text(item.optString("name"), color = Color.Gray, fontSize = 11.sp)
-                                Text(if (automaticImportSupported) "눌러서 측정 기록 가져오기" else "직접 자동 가져오기 준비 중 · 수동 기록 가능",
-                                    color = if (automaticImportSupported) Green else Color.Gray, fontSize = 11.sp)
+                                Text("눌러서 측정 기록 가져오기", color = Green, fontSize = 11.sp)
                             }
                         }
                     }
@@ -2154,7 +1685,7 @@ private fun ProfileTimeRow(label: String, value: String, onChange: (String) -> U
 }
 
 @Composable
-private fun PersonProfileDialog(existing: PersonProfile, required: Boolean = false, onDismiss: () -> Unit, onSave: (PersonProfile) -> Unit) {
+private fun PersonProfileDialog(existing: PersonProfile, onDismiss: () -> Unit, onSave: (PersonProfile) -> Unit) {
     var name by remember(existing) { mutableStateOf(existing.name) }
     var sex by remember(existing) { mutableStateOf(existing.sex) }
     var age by remember(existing) { mutableStateOf(existing.age?.toString() ?: "") }
@@ -2164,15 +1695,11 @@ private fun PersonProfileDialog(existing: PersonProfile, required: Boolean = fal
     var lunchTime by remember(existing) { mutableStateOf(existing.lunchTime) }
     var dinnerTime by remember(existing) { mutableStateOf(existing.dinnerTime) }
     var bedtime by remember(existing) { mutableStateOf(existing.bedtime) }
-    val parsedAge = age.toIntOrNull()
-    val parsedHeight = height.toDoubleOrNull()
-    val validProfile = name.trim().isNotBlank() && sex in listOf("남성", "여성") && parsedAge != null && parsedAge in 1..120 && parsedHeight != null && parsedHeight in 100.0..250.0
     AlertDialog(
-        onDismissRequest = { if (!required) onDismiss() },
+        onDismissRequest = onDismiss,
         title = { Text(if (existing.name.isBlank()) "측정 대상자 추가" else "측정 대상자 정보 수정") },
         text = {
             Column(Modifier.heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (required) Text("건강 분석을 위해 성별, 나이, 키를 입력해 주세요.", color = Green, fontSize = 12.sp)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("이름") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("성별", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2180,7 +1707,7 @@ private fun PersonProfileDialog(existing: PersonProfile, required: Boolean = fal
                         FilterChip(selected = sex == option, onClick = { sex = if (option == "선택 안 함") "" else option }, label = { Text(option, fontSize = 12.sp) })
                     }
                 }
-                OutlinedTextField(value = age, onValueChange = { age = it.filter(Char::isDigit).take(3) }, label = { Text("나이 (만 나이)") },
+                OutlinedTextField(value = age, onValueChange = { age = it.filter(Char::isDigit).take(3) }, label = { Text("나이 (세)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = height, onValueChange = { height = it.filter { ch -> ch.isDigit() || ch == '.' }.take(6) }, label = { Text("키 (cm)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -2191,15 +1718,19 @@ private fun PersonProfileDialog(existing: PersonProfile, required: Boolean = fal
                 ProfileTimeRow("저녁 식사 시간", dinnerTime) { dinnerTime = it }
                 ProfileTimeRow("취침 시간", bedtime) { bedtime = it }
                 Text("입력한 식사 기준시간보다 이르면 식전, 지나면 식후로 표시합니다. 기상 후 아침 식사 전 구간은 공복으로, 취침시간 전후 1시간은 취침전으로 표시합니다.", color = Color.Gray, fontSize = 10.sp)
-                Text("성별·나이·키는 개인별 건강 분석에 활용하며, 체중은 측정 기록으로 관리합니다.", color = Color.Gray, fontSize = 11.sp)
+                Text("키를 입력하면 체중 기록에서 BMI를 계산해 위험 참고 색상에 반영합니다. 성별과 나이는 개인별 리포트 해석에 활용합니다.", color = Color.Gray, fontSize = 11.sp)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (validProfile) onSave(PersonProfile(name.trim(), sex, parsedAge, parsedHeight, wakeTime, breakfastTime, lunchTime, dinnerTime, bedtime))
-            }, enabled = validProfile) { Text("저장") }
+                val a = age.toIntOrNull()
+                val h = height.toDoubleOrNull()
+                if (name.trim().isNotBlank() && (age.isBlank() || a in 0..120) && (height.isBlank() || (h != null && h in 30.0..250.0))) {
+                    onSave(PersonProfile(name.trim(), sex, a, h, wakeTime, breakfastTime, lunchTime, dinnerTime, bedtime))
+                }
+            }) { Text("저장") }
         },
-        dismissButton = { if (!required) TextButton(onClick = onDismiss) { Text("취소") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
     )
 }
 
@@ -2304,17 +1835,8 @@ private fun RecordDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HospitalCalendar(
-    selectedDate: String,
-    appointmentDateCounts: Map<String, Int>,
-    healthDiaryDateCounts: Map<String, Int>,
-    memoDateCounts: Map<String, Int>,
-    onMonthSelected: (Int, Int) -> Unit,
-    onDateSelected: (String) -> Unit,
-    onDateLongPressed: (String) -> Unit
-) {
+private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onDateSelected: (String) -> Unit) {
     val monthCalendar = remember(selectedDate) {
         java.util.Calendar.getInstance().apply {
             try { time = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(selectedDate) ?: Date() } catch (_: Exception) { }
@@ -2335,9 +1857,7 @@ private fun HospitalCalendar(
                     displayedMonth = c.timeInMillis
                 }) { Text("‹", fontSize = 24.sp, color = Green) }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { onMonthSelected(year, monthIndex + 1) }) {
-                    Text(String.format(Locale.KOREA, "%04d년 %02d월", year, monthIndex + 1), color = Ink, fontWeight = FontWeight.Bold)
-                }
+                Text(String.format(Locale.KOREA, "%04d년 %02d월", year, monthIndex + 1), color = Ink, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = {
                     val c = java.util.Calendar.getInstance().apply { timeInMillis = displayedMonth; add(java.util.Calendar.MONTH, 1) }
@@ -2357,59 +1877,48 @@ private fun HospitalCalendar(
                         val dayNumber = week * 7 + weekday - firstDayOffset + 1
                         if (dayNumber in 1..daysInMonth) {
                             val date = String.format(Locale.KOREA, "%04d.%02d.%02d", year, monthIndex + 1, dayNumber)
-                            val appointmentCount = appointmentDateCounts[date] ?: 0
-                            val healthDiaryCount = healthDiaryDateCounts[date] ?: 0
-                            val memoCount = memoDateCounts[date] ?: 0
-                            val marked = appointmentCount + healthDiaryCount + memoCount > 0
+                            val marked = date in markedDates
                             val selected = date == selectedDate
                             Box(Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
                                 .background(when { selected -> Color(0xFFB7DCC2); marked -> Color(0xFFE5F2E8); else -> Color.Transparent }, RoundedCornerShape(9.dp))
-                                .combinedClickable(onClick = { onDateSelected(date) }, onLongClick = { onDateLongPressed(date) }), contentAlignment = Alignment.Center) {
+                                .clickable { onDateSelected(date) }, contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text(dayNumber.toString(), color = if (weekday == 6) Color(0xFFD16B6B) else Ink, fontSize = 12.sp, fontWeight = if (selected || marked) FontWeight.Bold else FontWeight.Normal)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        repeat(appointmentCount) { Box(Modifier.size(4.dp).background(Color(0xFFD32F2F), RoundedCornerShape(50))) }
-                                        repeat(healthDiaryCount) { Box(Modifier.size(4.dp).background(Color(0xFF2E9D58), RoundedCornerShape(50))) }
-                                        repeat(memoCount) { Box(Modifier.size(4.dp).background(Color(0xFF2878C8), RoundedCornerShape(50))) }
-                                    }
+                                    if (marked) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
                                 }
                             }
                         } else Spacer(Modifier.weight(1f).aspectRatio(1f))
                     }
                 }
             }
-            Text("빨강은 병원 예약, 초록은 건강 일기, 파랑은 간단 메모입니다. 날짜를 누르면 기록을 확인하고, 월 제목을 누르면 해당 월 전체 기록을 시간순으로 봅니다.", color = Color.Gray, fontSize = 10.sp)
+            Text("연한 초록색 날짜는 일정 또는 진료 기록이 있는 날입니다.", color = Color.Gray, fontSize = 10.sp)
         }
     }
 }
 
 @Composable
-private fun AppointmentDialog(existing: HospitalAppointment?, initialDate: String? = null, onDismiss: () -> Unit,
-    onSave: (String, String, String, String, List<Int>) -> Unit, onDelete: (HospitalAppointment) -> Unit) {
+private fun AppointmentDialog(existing: HospitalAppointment?, initialDate: String? = null, initialStatus: String? = null, onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String) -> Unit, onDelete: (HospitalAppointment) -> Unit) {
     val context = LocalContext.current
     var hospital by remember(existing) { mutableStateOf(existing?.hospital ?: "") }
     var date by remember(existing, initialDate) { mutableStateOf(existing?.date ?: initialDate ?: SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date(System.currentTimeMillis() + 86400000L))) }
     var time by remember(existing) { mutableStateOf(existing?.time ?: "09:00") }
     var memo by remember(existing) { mutableStateOf(existing?.memo ?: "") }
-    val reminderOptions = listOf(
-        "하루 전" to listOf(1440),
-        "2시간 전" to listOf(120),
-        "30분 전" to listOf(30),
-        "하루 전 + 2시간 전" to listOf(1440, 120)
-    )
-    var reminderChoice by remember(existing) {
-        mutableStateOf(reminderOptions.firstOrNull { it.second == existing?.reminderOffsets }?.first ?: "2시간 전")
-    }
-    var reminderMenu by remember { mutableStateOf(false) }
+    var status by remember(existing, initialStatus) { mutableStateOf(existing?.status ?: initialStatus ?: "예정") }
+    var statusMenu by remember { mutableStateOf(false) }
 
     fun showDatePicker() {
         val calendar = java.util.Calendar.getInstance()
-        try { SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(date)?.let { calendar.time = it } } catch (_: Exception) { }
+        try {
+            val parsed = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(date)
+            if (parsed != null) calendar.time = parsed
+        } catch (_: Exception) { }
         DatePickerDialog(context, { _, year, month, day ->
             date = String.format(Locale.KOREA, "%04d.%02d.%02d", year, month + 1, day)
         }, calendar.get(java.util.Calendar.YEAR), calendar.get(java.util.Calendar.MONTH),
             calendar.get(java.util.Calendar.DAY_OF_MONTH)).show()
     }
+
     fun showTimePicker() {
         val parts = time.split(":")
         val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
@@ -2419,290 +1928,36 @@ private fun AppointmentDialog(existing: HospitalAppointment?, initialDate: Strin
         }, hour, minute, true).show()
     }
 
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "병원 예약 등록" else "병원 예약 수정") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-            OutlinedTextField(value = hospital, onValueChange = { hospital = it }, label = { Text("병원명") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "병원 일정 등록" else "병원 일정 수정") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = hospital, onValueChange = { hospital = it }, label = { Text("병원명") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("날짜 (YYYY.MM.DD)") }, singleLine = true, modifier = Modifier.weight(1f))
-                IconButton(onClick = { showDatePicker() }) { Icon(Icons.Default.DateRange, contentDescription = "달력에서 날짜 선택", tint = Green) }
+                IconButton(onClick = { showDatePicker() }) {
+                    Icon(Icons.Default.DateRange, contentDescription = "달력에서 날짜 선택", tint = Green)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = time, onValueChange = { time = it }, label = { Text("예약 시간 (HH:MM)") }, singleLine = true, modifier = Modifier.weight(1f))
-                IconButton(onClick = { showTimePicker() }) { Icon(Icons.Default.AccessTime, contentDescription = "시간 선택", tint = Green) }
-            }
-            OutlinedTextField(value = memo, onValueChange = { memo = it }, label = { Text("진료 내용 / 메모") }, modifier = Modifier.fillMaxWidth())
-            Text("진료 상태: 확인", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Box {
-                OutlinedButton(onClick = { reminderMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("예약 알림: $reminderChoice")
+                OutlinedTextField(value = time, onValueChange = { time = it }, label = { Text("시간 (HH:MM)") }, singleLine = true, modifier = Modifier.weight(1f))
+                IconButton(onClick = { showTimePicker() }) {
+                    Icon(Icons.Default.AccessTime, contentDescription = "시간 선택", tint = Green)
                 }
-                DropdownMenu(expanded = reminderMenu, onDismissRequest = { reminderMenu = false }) {
-                    reminderOptions.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.first) }, onClick = { reminderChoice = option.first; reminderMenu = false })
+            }
+            OutlinedTextField(value = memo, onValueChange = { memo = it }, label = { Text("진료 내용 / 메모") }, singleLine = true)
+            if (existing != null || initialStatus != null) {
+                Box {
+                    OutlinedButton(onClick = { statusMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("진료 상태: $status") }
+                    DropdownMenu(expanded = statusMenu, onDismissRequest = { statusMenu = false }) {
+                        listOf("예정", "진료 완료", "미방문", "취소").forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = { status = option; statusMenu = false })
+                        }
                     }
                 }
             }
-            Text("알림은 예약 시간 기준으로 설정합니다. 알림 없음도 선택할 수 있습니다.", color = Color.Gray, fontSize = 11.sp)
+            Text("달력과 시계 아이콘을 누르면 날짜와 시간을 선택할 수 있습니다.", color = Color.Gray, fontSize = 11.sp)
+            Text("저장하면 지정한 날짜와 시간에 알림을 설정합니다.", color = Color.Gray, fontSize = 11.sp)
             if (existing != null) TextButton(onClick = { onDelete(existing) }) { Text("일정 삭제", color = Color.Red) }
         } },
-        confirmButton = {
-            TextButton(onClick = {
-                val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
-                val validDate = try { fmt.parse("$date $time") != null } catch (_: Exception) { false }
-                if (hospital.isNotBlank() && validDate) onSave(hospital.trim(), date.trim(), time.trim(), memo.trim(),
-                    reminderOptions.first { it.first == reminderChoice }.second)
-            }) { Text("저장") }
-        },
+        confirmButton = { TextButton(onClick = { if (hospital.isNotBlank()) onSave(hospital.trim(), date.trim(), time.trim(), memo.trim(), status) }) { Text("저장") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
-}
-
-@Composable
-private fun DailyEntryDialog(existing: DailyEntry?, kind: String, initialDate: String, onDismiss: () -> Unit,
-    onSave: (String, String, String, String, Int?) -> Unit, onDelete: (DailyEntry) -> Unit) {
-    val context = LocalContext.current
-    var date by remember(existing, initialDate) { mutableStateOf(existing?.date ?: initialDate) }
-    var time by remember(existing) { mutableStateOf(existing?.time ?: SimpleDateFormat("HH:mm", Locale.KOREA).format(Date())) }
-    var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
-    var body by remember(existing) { mutableStateOf(existing?.body ?: "") }
-    val reminderOptions = listOf("알림 없음" to null, "30분 전" to 30, "2시간 전" to 120, "하루 전" to 1440)
-    var reminderChoice by remember(existing) {
-        mutableStateOf(reminderOptions.firstOrNull { it.second == existing?.reminderMinutes }?.first ?: "알림 없음")
-    }
-    var reminderMenu by remember { mutableStateOf(false) }
-    fun showDatePicker() {
-        val calendar = Calendar.getInstance()
-        try { SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(date)?.let { calendar.time = it } } catch (_: Exception) { }
-        DatePickerDialog(context, { _, year, month, day ->
-            date = String.format(Locale.KOREA, "%04d.%02d.%02d", year, month + 1, day)
-        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).show()
-    }
-    fun showTimePicker() {
-        val parts = time.split(":")
-        val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 12
-        val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-        TimePickerDialog(context, { _, h, m -> time = String.format(Locale.KOREA, "%02d:%02d", h, m) }, hour, minute, true).show()
-    }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "$kind 작성" else "$kind 수정") },
-        text = { Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("날짜") }, modifier = Modifier.weight(1f), singleLine = true)
-                IconButton(onClick = { showDatePicker() }) { Icon(Icons.Default.DateRange, contentDescription = "날짜 선택", tint = Green) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = time, onValueChange = { time = it }, label = { Text("시간") }, modifier = Modifier.weight(1f), singleLine = true)
-                IconButton(onClick = { showTimePicker() }) { Icon(Icons.Default.AccessTime, contentDescription = "시간 선택", tint = Green) }
-            }
-            OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("제목 (선택)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text(if (kind == "건강 일기") "오늘의 건강 일기" else "메모 내용") },
-                modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 8)
-            if (kind == "간단 메모") {
-                Box {
-                    OutlinedButton(onClick = { reminderMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("메모 알림: $reminderChoice") }
-                    DropdownMenu(expanded = reminderMenu, onDismissRequest = { reminderMenu = false }) {
-                        reminderOptions.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.first) }, onClick = { reminderChoice = option.first; reminderMenu = false })
-                        }
-                    }
-                }
-            } else {
-                Text("건강 일기는 알림 없이 기록됩니다.", color = Color.Gray, fontSize = 11.sp)
-            }
-            if (existing != null) TextButton(onClick = { onDelete(existing) }) { Text("기록 삭제", color = Color.Red) }
-        } },
-        confirmButton = {
-            TextButton(onClick = {
-                val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
-                val validDate = try { fmt.parse("$date $time") != null } catch (_: Exception) { false }
-                val reminder = if (kind == "간단 메모") reminderOptions.first { it.first == reminderChoice }.second else null
-                if (validDate && body.isNotBlank()) onSave(date.trim(), time.trim(), title.trim(), body.trim(), reminder)
-            }) { Text("저장") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
-}
-
-@Composable
-private fun ScheduleEntryDialog(
-    existingAppointment: HospitalAppointment?,
-    existingDailyEntry: DailyEntry?,
-    initialDate: String,
-    initialKind: String,
-    onDismiss: () -> Unit,
-    onKindChange: (String) -> Unit,
-    onSaveAppointment: (String, String, String, String, List<Int>) -> Unit,
-    onSaveDailyEntry: (String, String, String, String, Int?) -> Unit,
-    onDeleteAppointment: (HospitalAppointment) -> Unit,
-    onDeleteDailyEntry: (DailyEntry) -> Unit
-) {
-    val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
-    fun normalizeKind(value: String): String = when (value) {
-        "병원예약", "병원 예약" -> "병원예약"
-        "건강일기", "건강 일기" -> "건강일기"
-        else -> "간단메모"
-    }
-    val firstKind = when {
-        existingAppointment != null -> "병원예약"
-        existingDailyEntry != null -> normalizeKind(existingDailyEntry.kind)
-        else -> normalizeKind(initialKind)
-    }
-    var entryKind by remember(existingAppointment, existingDailyEntry, initialDate, initialKind) { mutableStateOf(firstKind) }
-    LaunchedEffect(entryKind) { onKindChange(entryKind) }
-    var date by remember(existingAppointment, existingDailyEntry, initialDate) {
-        mutableStateOf(existingAppointment?.date ?: existingDailyEntry?.date ?: initialDate)
-    }
-    var time by remember(existingAppointment, existingDailyEntry) {
-        mutableStateOf(existingAppointment?.time ?: existingDailyEntry?.time ?: SimpleDateFormat("HH:mm", Locale.KOREA).format(Date()))
-    }
-    var title by remember(existingAppointment, existingDailyEntry) {
-        mutableStateOf(existingAppointment?.hospital ?: existingDailyEntry?.title ?: "")
-    }
-    var body by remember(existingAppointment, existingDailyEntry) {
-        mutableStateOf(existingAppointment?.memo ?: existingDailyEntry?.body ?: "")
-    }
-    val appointmentReminderOptions = listOf(
-        "알림 없음" to emptyList<Int>(),
-        "30분 전" to listOf(30),
-        "2시간 전" to listOf(120),
-        "하루 전" to listOf(1440),
-        "하루 전 + 2시간 전" to listOf(1440, 120)
-    )
-    val dailyReminderOptions = listOf("알림 없음" to null, "30분 전" to 30, "2시간 전" to 120, "하루 전" to 1440)
-    var reminderChoice by remember(existingAppointment, existingDailyEntry, initialKind) {
-        mutableStateOf(
-            existingAppointment?.let { saved -> appointmentReminderOptions.firstOrNull { it.second == saved.reminderOffsets }?.first }
-                ?: existingDailyEntry?.let { saved -> dailyReminderOptions.firstOrNull { it.second == saved.reminderMinutes }?.first }
-                ?: if (firstKind == "병원예약") "2시간 전" else "알림 없음"
-        )
-    }
-    var reminderMenu by remember { mutableStateOf(false) }
-
-    fun showDatePicker() {
-        val calendar = Calendar.getInstance()
-        try { SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(date)?.let { calendar.time = it } } catch (_: Exception) { }
-        DatePickerDialog(context, { _, year, month, day ->
-            date = String.format(Locale.KOREA, "%04d.%02d.%02d", year, month + 1, day)
-        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).show()
-    }
-    fun showTimePicker() {
-        val parts = time.split(":")
-        val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
-        val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
-        TimePickerDialog(context, { _, h, m -> time = String.format(Locale.KOREA, "%02d:%02d", h, m) }, hour, minute, true).show()
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("병원예약", "건강일기", "간단메모").forEach { tab ->
-                        Box(Modifier.weight(1f)) {
-                            if (entryKind == tab) {
-                                Button(onClick = { }, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)) {
-                                    Text(tab, fontSize = 11.sp, maxLines = 1, softWrap = false)
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = {
-                                        entryKind = tab
-                                        onKindChange(tab)
-                                        reminderChoice = if (tab == "병원예약") {
-                                            existingAppointment?.let { saved -> appointmentReminderOptions.firstOrNull { it.second == saved.reminderOffsets }?.first } ?: "2시간 전"
-                                        } else {
-                                            existingDailyEntry?.takeIf { normalizeKind(it.kind) == tab }?.let { saved -> dailyReminderOptions.firstOrNull { it.second == saved.reminderMinutes }?.first } ?: "알림 없음"
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)
-                                ) { Text(tab, fontSize = 11.sp, maxLines = 1, softWrap = false) }
-                            }
-                        }
-                    }
-                }
-                Text(
-                    when (entryKind) {
-                        "병원예약" -> "병원 예약 날짜와 시간, 병원명 및 진료 내용을 입력합니다."
-                        "건강일기" -> "건강 일기는 제목과 오늘의 건강 내용을 입력합니다."
-                        else -> "간단 메모는 제목과 메모 내용을 입력합니다."
-                    },
-                    color = Color.Gray, fontSize = 11.sp
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    OutlinedTextField(value = date, onValueChange = { date = it }, label = null, singleLine = true,
-                        modifier = Modifier.weight(1.35f).height(50.dp), textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                        placeholder = { Text("년.월.일", fontSize = 12.sp) })
-                    IconButton(onClick = { showDatePicker() }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.DateRange, contentDescription = "날짜 선택", tint = Green, modifier = Modifier.size(20.dp))
-                    }
-                    OutlinedTextField(value = time, onValueChange = { time = it }, label = null, singleLine = true,
-                        modifier = Modifier.weight(0.90f).height(50.dp), textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                        placeholder = { Text("시:분", fontSize = 12.sp) })
-                    IconButton(onClick = { showTimePicker() }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.AccessTime, contentDescription = "시간 선택", tint = Green, modifier = Modifier.size(20.dp))
-                    }
-                }
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = null,
-                    placeholder = { Text(if (entryKind == "병원예약") "병원명" else "제목 (선택)", fontSize = 12.sp) },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text(when (entryKind) { "병원예약" -> "진료 내용 / 메모"; "건강일기" -> "오늘의 건강 일기"; else -> "메모 내용" }) },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                    maxLines = 5
-                )
-                Spacer(Modifier.fillMaxWidth().height(12.dp).clickable { focusManager.clearFocus() })
-                if (entryKind == "건강일기") {
-                    Text("건강 일기는 알림 없이 기록됩니다.", color = Color.Gray, fontSize = 11.sp)
-                } else {
-                    Box {
-                        OutlinedButton(onClick = { reminderMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (entryKind == "병원예약") "예약 알림: $reminderChoice" else "메모 알림: $reminderChoice")
-                        }
-                        DropdownMenu(expanded = reminderMenu, onDismissRequest = { reminderMenu = false }) {
-                            val choices = if (entryKind == "병원예약") appointmentReminderOptions.map { it.first } else dailyReminderOptions.map { it.first }
-                            choices.forEach { choice ->
-                                DropdownMenuItem(text = { Text(choice) }, onClick = { reminderChoice = choice; reminderMenu = false })
-                            }
-                        }
-                    }
-                }
-                if (entryKind == "병원예약" && existingAppointment != null) {
-                    TextButton(onClick = { onDeleteAppointment(existingAppointment) }) { Text("일정 삭제", color = Color.Red) }
-                }
-                if (entryKind != "병원예약" && existingDailyEntry != null && normalizeKind(existingDailyEntry.kind) == entryKind) {
-                    TextButton(onClick = { onDeleteDailyEntry(existingDailyEntry) }) { Text("기록 삭제", color = Color.Red) }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
-                val parsed = try { fmt.parse("$date $time") } catch (_: Exception) { null }
-                if (parsed != null) {
-                    when (entryKind) {
-                        "병원예약" -> if (title.isNotBlank()) {
-                            onSaveAppointment(title.trim(), date.trim(), time.trim(), body.trim(), appointmentReminderOptions.firstOrNull { it.first == reminderChoice }?.second ?: emptyList())
-                        }
-                        else -> if (body.isNotBlank()) {
-                            val kind = if (entryKind == "건강일기") "건강 일기" else "간단 메모"
-                            val reminder = if (kind == "간단 메모") dailyReminderOptions.firstOrNull { it.first == reminderChoice }?.second else null
-                            onSaveDailyEntry(date.trim(), time.trim(), title.trim(), body.trim(), reminder)
-                        }
-                    }
-                }
-            }) { Text("저장") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
-    )
 }
