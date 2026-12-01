@@ -6,7 +6,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 val testApp = providers.gradleProperty("testApp").orNull == "true"
-val testApp = providers.gradleProperty("testApp").orNull == "true"
 android {
     namespace = "com.ryoo.easyhealth"
     compileSdk = 35
@@ -17,13 +16,8 @@ android {
         versionCode = 60
         versionName = "1.60"
         manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.60 TEST" else "Easy Health"
-        buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
-        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.59 TEST" else "Easy Health"
         buildConfigField("String", "BUILD_DATE", "\"\u0024{LocalDate.now()}\"")
     }
-    // Always sign every debug APK with its designated key. The release workflow
-    // requires the established production key; the isolated test workflow uses
-    // a separate test-only key and package ID.
     signingConfigs {
         getByName("debug") {
             storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
