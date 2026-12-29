@@ -946,48 +946,13 @@ fun EasyHealthApp(context: Context) {
                         }
                     }
                 }
-                "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("예정 일정", "지난 일정").forEach { section ->
-                            FilterChip(selected = appointmentSection == section, onClick = { appointmentSection = section }, label = { Text(section) })
-                        }
-                    }
-                    val nowForAppointments = System.currentTimeMillis()
-                    val appointmentDateFormat = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA)
-                    val visibleDates = appointments.filter { a ->
-                        val at = try { appointmentDateFormat.parse("${a.date} ${a.time}")?.time ?: 0L } catch (_: Exception) { 0L }
-                        if (appointmentSection == "예정 일정") at >= nowForAppointments && a.status == "예정" else at < nowForAppointments || a.status != "예정"
-                    }.map { it.date }.toSet()
-                    HospitalCalendar(selectedDate = selectedAppointmentDate, markedDates = visibleDates, onDateSelected = { selectedAppointmentDate = it })
-                    Button(onClick = {
-                        appointmentInitialDate = selectedAppointmentDate
-                        editingAppointment = null
-                        showAppointmentDialog = true
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(if (appointmentSection == "예정 일정") "선택한 날짜에 예약 등록" else "선택한 날짜에 진료 메모 추가")
-                    }
-                    val visibleAppointments = appointments.filter { a ->
-                        val whenAt = try { appointmentDateFormat.parse("${a.date} ${a.time}")?.time ?: 0L } catch (_: Exception) { 0L }
-                        if (appointmentSection == "예정 일정") whenAt >= nowForAppointments && a.status == "예정" else whenAt < nowForAppointments || a.status != "예정"
-                    }.sortedBy { it.date + " " + it.time }
-                    if (visibleAppointments.isEmpty()) Text(if (appointmentSection == "예정 일정") "예정된 병원 일정이 없습니다." else "지난 병원 일정이 없습니다.", color = Color.Gray)
-                    else visibleAppointments.forEach { a ->
-                        Card(modifier = Modifier.fillMaxWidth().combinedClickable(
-                            onClick = { editingAppointment = a; showAppointmentDialog = true },
-                            onLongClick = { appointmentDeleteTarget = a }
-                        ), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(a.hospital, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Text(a.status, color = if (a.status == "예정") Green else Color.Gray, fontSize = 12.sp)
-                                }
-                                Text("${a.date} ${a.time}", color = Green, fontWeight = FontWeight.Bold)
-                                if (a.memo.isNotBlank()) Text(a.memo, color = Color.Gray, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    Text("짧게 누르면 수정, 길게 누르면 삭제 확인창이 열립니다.", color = Color.Gray, fontSize = 11.sp)
-
+                "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp)) {
+                    val visibleDates = appointments.map { it.date }.toSet()
+                    HospitalCalendar(
+                        selectedDate = selectedAppointmentDate,
+                        markedDates = visibleDates,
+                        onDateSelected = { selectedAppointmentDate = it }
+                    )
                 }
                 "리포트" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("건강 리포트", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
