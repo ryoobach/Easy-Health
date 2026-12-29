@@ -1,5 +1,7 @@
 package com.ryoo.easyhealth
 
+// Build trigger: Easy Health 1.61 tablet test APK.
+
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
 import android.app.DatePickerDialog
