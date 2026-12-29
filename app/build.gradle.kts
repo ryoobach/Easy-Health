@@ -13,9 +13,9 @@ android {
         applicationId = if (testApp) "com.ryoo.easyhealth.test143" else "com.ryoo.easyhealth"
         minSdk = 26
         targetSdk = 35
-        versionCode = 61
-        versionName = "1.61"
-        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.61 TEST" else "Easy Health"
+        versionCode = 62
+        versionName = "1.62"
+        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.62 TEST" else "Easy Health"
         buildConfigField("String", "BUILD_DATE", "\"\u0024{LocalDate.now()}\"")
     }
     signingConfigs {
