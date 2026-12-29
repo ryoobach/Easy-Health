@@ -373,6 +373,10 @@ fun EasyHealthApp(context: Context) {
     var editingAppointment by remember { mutableStateOf<HospitalAppointment?>(null) }
     var appointmentSection by remember { mutableStateOf("예정 일정") }
     var selectedAppointmentDate by remember { mutableStateOf(SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date())) }
+    var selectedDayTab by remember { mutableStateOf("일정") }
+    val anniversaryNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_anniversaries", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
+    val calendarMemos = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_memos", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
+    val workNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     var appointmentInitialDate by remember { mutableStateOf<String?>(null) }
     var appointmentDeleteTarget by remember { mutableStateOf<HospitalAppointment?>(null) }
     var showRecordDialog by remember { mutableStateOf(false) }
@@ -952,13 +956,57 @@ fun EasyHealthApp(context: Context) {
                         }
                     }
                 }
-                "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp)) {
+                "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val visibleDates = appointments.map { it.date }.toSet()
                     HospitalCalendar(
                         selectedDate = selectedAppointmentDate,
                         markedDates = visibleDates,
                         onDateSelected = { selectedAppointmentDate = it }
                     )
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(selectedAppointmentDate.replace(".", "년 ", false).let { it.substringBeforeLast("년 ") + "월 " + it.substringAfterLast("년 ") + "일" }, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            ScrollableTabRow(selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0), containerColor = Color.Transparent, edgePadding = 0.dp) {
+                                listOf("기념일", "일정", "메모", "근무").forEach { label ->
+                                    Tab(selected = selectedDayTab == label, onClick = { selectedDayTab = label }, text = { Text(label) })
+                                }
+                            }
+                            when (selectedDayTab) {
+                                "기념일" -> {
+                                    OutlinedTextField(value = anniversaryNotes[selectedAppointmentDate] ?: "", onValueChange = {
+                                        anniversaryNotes[selectedAppointmentDate] = it
+                                        prefs.edit().putString("calendar_anniversaries", JSONObject(anniversaryNotes.toMap()).toString()).apply()
+                                    }, label = { Text("선택 날짜의 기념일") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                }
+                                "일정" -> {
+                                    val dayAppointments = appointments.filter { it.date == selectedAppointmentDate }.sortedBy { it.time }
+                                    if (dayAppointments.isEmpty()) Text("이 날짜에 등록된 일정이 없습니다.", color = Color.Gray, fontSize = 13.sp)
+                                    dayAppointments.forEach { item ->
+                                        Row(Modifier.fillMaxWidth().clickable { editingAppointment = item; appointmentSection = if (item.status == "진료 완료") "지난 일정" else "예정 일정"; showAppointmentDialog = true }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(item.time + "  " + item.hospital, color = Ink, fontWeight = FontWeight.SemiBold)
+                                                if (item.memo.isNotBlank()) Text(item.memo, color = Color.Gray, fontSize = 11.sp)
+                                            }
+                                            Text(item.status, color = Green, fontSize = 11.sp)
+                                        }
+                                    }
+                                    Button(onClick = { editingAppointment = null; appointmentInitialDate = selectedAppointmentDate; appointmentSection = "예정 일정"; showAppointmentDialog = true }) { Text("일정 추가") }
+                                }
+                                "메모" -> {
+                                    OutlinedTextField(value = calendarMemos[selectedAppointmentDate] ?: "", onValueChange = {
+                                        calendarMemos[selectedAppointmentDate] = it
+                                        prefs.edit().putString("calendar_memos", JSONObject(calendarMemos.toMap()).toString()).apply()
+                                    }, label = { Text("선택 날짜의 메모") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                                }
+                                "근무" -> {
+                                    OutlinedTextField(value = workNotes[selectedAppointmentDate] ?: "", onValueChange = {
+                                        workNotes[selectedAppointmentDate] = it
+                                        prefs.edit().putString("calendar_work", JSONObject(workNotes.toMap()).toString()).apply()
+                                    }, label = { Text("근무 내용 또는 근무 형태") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                }
+                            }
+                        }
+                    }
                 }
                 "리포트" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("건강 리포트", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
