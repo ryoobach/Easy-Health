@@ -689,6 +689,9 @@ fun EasyHealthApp(context: Context) {
     var showAppInfo by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var ownerNameInput by remember { mutableStateOf(prefs.getString("owner_name", "") ?: "") }
+    var ownerSexInput by remember { mutableStateOf("") }
+    var ownerAgeInput by remember { mutableStateOf("") }
+    var ownerHeightInput by remember { mutableStateOf("") }
     var showOwnerSetup by remember { mutableStateOf(ownerNameInput.isBlank()) }
     var deleteTarget by remember { mutableStateOf<VitalRecord?>(null) }
     var reportPeriod by remember { mutableStateOf((prefs.getString("last_report_period", "1개월") ?: "1개월").let { when (it) { "월간" -> "1개월"; "분기별" -> "3개월"; else -> it } }) }
@@ -1235,38 +1238,43 @@ fun EasyHealthApp(context: Context) {
     if (showOwnerSetup) {
         AlertDialog(
             onDismissRequest = { },
-            title = { Text("Easy Health 사용자 이름") },
+            title = { Text("Easy Health 기본 사용자 정보") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("휴대폰은 소유자 이름을 앱에 자동으로 알려주지 않습니다. 기록에 표시할 이름을 입력해 주세요.")
-                    OutlinedTextField(
-                        value = ownerNameInput,
-                        onValueChange = { ownerNameInput = it },
-                        label = { Text("내 이름") },
-                        singleLine = true
-                    )
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("건강 기록과 개인별 참고 범위를 설정하기 위해 기본 정보를 입력해 주세요.")
+                    OutlinedTextField(value = ownerNameInput, onValueChange = { ownerNameInput = it }, label = { Text("이름") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("성별", color = Ink, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("남성", "여성").forEach { option ->
+                            FilterChip(selected = ownerSexInput == option, onClick = { ownerSexInput = option }, label = { Text(option) })
+                        }
+                    }
+                    OutlinedTextField(value = ownerAgeInput, onValueChange = { ownerAgeInput = it.filter(Char::isDigit).take(3) }, label = { Text("나이 (세)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = ownerHeightInput, onValueChange = { ownerHeightInput = it.filter { ch -> ch.isDigit() || ch == '.' }.take(6) }, label = { Text("키 (cm)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("네 항목은 모두 필수 입력입니다.", color = Color.Gray, fontSize = 11.sp)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val name = ownerNameInput.trim()
-                    if (name.isNotBlank()) {
+                    val age = ownerAgeInput.toIntOrNull()
+                    val height = ownerHeightInput.toDoubleOrNull()
+                    if (name.isNotBlank() && ownerSexInput in listOf("남성", "여성") && age in 1..120 && height != null && height in 30.0..250.0) {
                         val oldName = prefs.getString("owner_name", null)
                         if (oldName == null && people.contains("본인")) {
                             val index = people.indexOf("본인")
                             if (index >= 0) people[index] = name
-                            records.indices.forEach { i ->
-                                if (records[i].person == "본인") records[i] = records[i].copy(person = name)
-                            }
+                            records.indices.forEach { i -> if (records[i].person == "본인") records[i] = records[i].copy(person = name) }
                             persistRecords(context, records)
-                            prefs.edit().putString("people", JSONArray(people).toString()).apply()
                         }
-                        prefs.edit().putString("owner_name", name).putString("selected_person", name).apply()
                         if (!people.contains(name)) people.add(name)
                         selectedPerson = name
+                        personProfiles[name] = PersonProfile(name, ownerSexInput, age, height)
+                        prefs.edit().putString("owner_name", name).putString("selected_person", name).putString("people", JSONArray(people).toString()).apply()
+                        saveProfiles()
                         showOwnerSetup = false
                     }
-                }) { Text("저장") }
+                }, enabled = ownerNameInput.isNotBlank() && ownerSexInput in listOf("남성", "여성") && ownerAgeInput.toIntOrNull() in 1..120 && (ownerHeightInput.toDoubleOrNull()?.let { it in 30.0..250.0 } == true)) { Text("저장") }
             }
         )
     }
@@ -1859,7 +1867,7 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                             val selected = date == selectedDate
                             val isToday = date == today
                             Column(
-                                Modifier.weight(1f).height(62.dp).padding(1.dp)
+                                Modifier.weight(1f).height(68.dp).padding(1.dp)
                                     .background(
                                         when {
                                             selected -> Color(0xFFD7EBDD)
@@ -1879,11 +1887,11 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                                     fontSize = 14.sp,
                                     fontWeight = if (selected || isToday || marked) FontWeight.Bold else FontWeight.Normal
                                 )
-                                Text(lunarText, color = Color(0xFF858585), fontSize = 9.sp, maxLines = 1)
+                                Text("음 $lunarText", color = Color(0xFF405B4A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 if (marked) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
                             }
                         } else {
-                            Spacer(Modifier.weight(1f).height(62.dp))
+                            Spacer(Modifier.weight(1f).height(68.dp))
                         }
                     }
                 }
@@ -1892,7 +1900,7 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                 Box(Modifier.size(7.dp).background(Green, RoundedCornerShape(50)))
                 Text("일정 등록일", color = Color.Gray, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
-                Text("양력 · 음력 함께 표시", color = Color.Gray, fontSize = 10.sp)
+                Text("위: 양력 날짜   아래: 음력 날짜", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
