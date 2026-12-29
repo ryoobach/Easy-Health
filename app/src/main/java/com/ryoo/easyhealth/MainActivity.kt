@@ -719,7 +719,7 @@ fun EasyHealthApp(context: Context) {
                 var swipeDistance = 0f
                 detectHorizontalDragGestures(
                     onDragEnd = {
-                        val tabs = listOf("기록", "리포트", "병원 일정", "기기 설정")
+                        val tabs = listOf("기록", "리포트", "일정", "기기 설정")
                         val index = tabs.indexOf(tab)
                         if (swipeDistance < -90f && index < tabs.lastIndex) tab = tabs[index + 1]
                         if (swipeDistance > 90f && index > 0) tab = tabs[index - 1]
@@ -759,14 +759,14 @@ fun EasyHealthApp(context: Context) {
             },
             bottomBar = {
                 NavigationBar(containerColor = Color.White) {
-                    listOf("기록", "리포트", "병원 일정", "기기 설정").forEach { name ->
+                    listOf("기록", "리포트", "일정", "기기 설정").forEach { name ->
                         NavigationBarItem(selected = tab == name, onClick = { tab = name },
                             icon = {
                                 when (name) {
                                     "기록" -> Icon(Icons.Default.MonitorHeart, contentDescription = "기록")
                                     "리포트" -> Icon(Icons.Default.Assessment, contentDescription = "리포트")
-                                    "병원 일정" -> Box(Modifier.size(24.dp)) {
-                                        Icon(Icons.Default.CalendarMonth, contentDescription = "병원 일정", modifier = Modifier.align(Alignment.Center))
+                                    "일정" -> Box(Modifier.size(24.dp)) {
+                                        Icon(Icons.Default.CalendarMonth, contentDescription = "일정", modifier = Modifier.align(Alignment.Center))
                                         Icon(Icons.Default.MedicalServices, contentDescription = null, modifier = Modifier.align(Alignment.BottomEnd).size(11.dp))
                                     }
                                     else -> Box(Modifier.size(24.dp)) {
@@ -946,9 +946,7 @@ fun EasyHealthApp(context: Context) {
                         }
                     }
                 }
-                "병원 일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("병원 방문 일정", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Text("진료 날짜와 시간을 등록하면 해당 시각에 휴대폰 알림을 보내드립니다.", color = Color.Gray, fontSize = 13.sp)
+                "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("예정 일정", "지난 일정").forEach { section ->
                             FilterChip(selected = appointmentSection == section, onClick = { appointmentSection = section }, label = { Text(section) })
