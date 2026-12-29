@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.61 tablet test APK.
+// Build trigger: Easy Health 1.61 tablet test APK (icon source corrected).
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
