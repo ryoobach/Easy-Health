@@ -1,7 +1,6 @@
 package com.ryoo.easyhealth
 
-// v1.60 test-build trigger: shared time-weighted glucose estimate.
-
+import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -721,7 +720,7 @@ fun EasyHealthApp(context: Context) {
                 var swipeDistance = 0f
                 detectHorizontalDragGestures(
                     onDragEnd = {
-                        val tabs = listOf("기록", "리포트", "병원 일정", "기기 설정")
+                        val tabs = listOf("기록", "리포트", "일정", "기기 설정")
                         val index = tabs.indexOf(tab)
                         if (swipeDistance < -90f && index < tabs.lastIndex) tab = tabs[index + 1]
                         if (swipeDistance > 90f && index > 0) tab = tabs[index - 1]
@@ -761,14 +760,14 @@ fun EasyHealthApp(context: Context) {
             },
             bottomBar = {
                 NavigationBar(containerColor = Color.White) {
-                    listOf("기록", "리포트", "병원 일정", "기기 설정").forEach { name ->
+                    listOf("기록", "리포트", "일정", "기기 설정").forEach { name ->
                         NavigationBarItem(selected = tab == name, onClick = { tab = name },
                             icon = {
                                 when (name) {
                                     "기록" -> Icon(Icons.Default.MonitorHeart, contentDescription = "기록")
                                     "리포트" -> Icon(Icons.Default.Assessment, contentDescription = "리포트")
-                                    "병원 일정" -> Box(Modifier.size(24.dp)) {
-                                        Icon(Icons.Default.CalendarMonth, contentDescription = "병원 일정", modifier = Modifier.align(Alignment.Center))
+                                    "일정" -> Box(Modifier.size(24.dp)) {
+                                        Icon(Icons.Default.CalendarMonth, contentDescription = "일정", modifier = Modifier.align(Alignment.Center))
                                         Icon(Icons.Default.MedicalServices, contentDescription = null, modifier = Modifier.align(Alignment.BottomEnd).size(11.dp))
                                     }
                                     else -> Box(Modifier.size(24.dp)) {
@@ -948,50 +947,13 @@ fun EasyHealthApp(context: Context) {
                         }
                     }
                 }
-                "병원 일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("병원 방문 일정", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
-                    Text("진료 날짜와 시간을 등록하면 해당 시각에 휴대폰 알림을 보내드립니다.", color = Color.Gray, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("예정 일정", "지난 일정").forEach { section ->
-                            FilterChip(selected = appointmentSection == section, onClick = { appointmentSection = section }, label = { Text(section) })
-                        }
-                    }
-                    val nowForAppointments = System.currentTimeMillis()
-                    val appointmentDateFormat = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA)
-                    val visibleDates = appointments.filter { a ->
-                        val at = try { appointmentDateFormat.parse("${a.date} ${a.time}")?.time ?: 0L } catch (_: Exception) { 0L }
-                        if (appointmentSection == "예정 일정") at >= nowForAppointments && a.status == "예정" else at < nowForAppointments || a.status != "예정"
-                    }.map { it.date }.toSet()
-                    HospitalCalendar(selectedDate = selectedAppointmentDate, markedDates = visibleDates, onDateSelected = { selectedAppointmentDate = it })
-                    Button(onClick = {
-                        appointmentInitialDate = selectedAppointmentDate
-                        editingAppointment = null
-                        showAppointmentDialog = true
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text(if (appointmentSection == "예정 일정") "선택한 날짜에 예약 등록" else "선택한 날짜에 진료 메모 추가")
-                    }
-                    val visibleAppointments = appointments.filter { a ->
-                        val whenAt = try { appointmentDateFormat.parse("${a.date} ${a.time}")?.time ?: 0L } catch (_: Exception) { 0L }
-                        if (appointmentSection == "예정 일정") whenAt >= nowForAppointments && a.status == "예정" else whenAt < nowForAppointments || a.status != "예정"
-                    }.sortedBy { it.date + " " + it.time }
-                    if (visibleAppointments.isEmpty()) Text(if (appointmentSection == "예정 일정") "예정된 병원 일정이 없습니다." else "지난 병원 일정이 없습니다.", color = Color.Gray)
-                    else visibleAppointments.forEach { a ->
-                        Card(modifier = Modifier.fillMaxWidth().combinedClickable(
-                            onClick = { editingAppointment = a; showAppointmentDialog = true },
-                            onLongClick = { appointmentDeleteTarget = a }
-                        ), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(a.hospital, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Text(a.status, color = if (a.status == "예정") Green else Color.Gray, fontSize = 12.sp)
-                                }
-                                Text("${a.date} ${a.time}", color = Green, fontWeight = FontWeight.Bold)
-                                if (a.memo.isNotBlank()) Text(a.memo, color = Color.Gray, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    Text("짧게 누르면 수정, 길게 누르면 삭제 확인창이 열립니다.", color = Color.Gray, fontSize = 11.sp)
-
+                "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp)) {
+                    val visibleDates = appointments.map { it.date }.toSet()
+                    HospitalCalendar(
+                        selectedDate = selectedAppointmentDate,
+                        markedDates = visibleDates,
+                        onDateSelected = { selectedAppointmentDate = it }
+                    )
                 }
                 "리포트" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("건강 리포트", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -1839,37 +1801,44 @@ private fun RecordDialog(
 
 @Composable
 private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onDateSelected: (String) -> Unit) {
-    val monthCalendar = remember(selectedDate) {
-        java.util.Calendar.getInstance().apply {
+    val selectedCalendar = remember(selectedDate) {
+        Calendar.getInstance().apply {
             try { time = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(selectedDate) ?: Date() } catch (_: Exception) { }
-            set(java.util.Calendar.DAY_OF_MONTH, 1)
         }
     }
-    var displayedMonth by remember(selectedDate) { mutableStateOf(monthCalendar.timeInMillis) }
-    val month = java.util.Calendar.getInstance().apply { timeInMillis = displayedMonth }
-    val year = month.get(java.util.Calendar.YEAR)
-    val monthIndex = month.get(java.util.Calendar.MONTH)
-    val firstDayOffset = (month.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
-    val daysInMonth = month.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var displayedMonth by remember(selectedDate) {
+        mutableLongStateOf(Calendar.getInstance().apply {
+            timeInMillis = selectedCalendar.timeInMillis
+            set(Calendar.DAY_OF_MONTH, 1)
+        }.timeInMillis)
+    }
+    val month = Calendar.getInstance().apply { timeInMillis = displayedMonth }
+    val year = month.get(Calendar.YEAR)
+    val monthIndex = month.get(Calendar.MONTH)
+    val firstDayOffset = month.get(Calendar.DAY_OF_WEEK) - 1
+    val daysInMonth = month.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val today = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date())
+    val lunarConverter = remember { KoreanLunarCalendar.getInstance() }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
-                    val c = java.util.Calendar.getInstance().apply { timeInMillis = displayedMonth; add(java.util.Calendar.MONTH, -1) }
+                    val c = Calendar.getInstance().apply { timeInMillis = displayedMonth; add(Calendar.MONTH, -1) }
                     displayedMonth = c.timeInMillis
-                }) { Text("‹", fontSize = 24.sp, color = Green) }
+                }) { Text("‹", fontSize = 28.sp, color = Green) }
                 Spacer(Modifier.weight(1f))
-                Text(String.format(Locale.KOREA, "%04d년 %02d월", year, monthIndex + 1), color = Ink, fontWeight = FontWeight.Bold)
+                Text(String.format(Locale.KOREA, "%04d년 %d월", year, monthIndex + 1), color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = {
-                    val c = java.util.Calendar.getInstance().apply { timeInMillis = displayedMonth; add(java.util.Calendar.MONTH, 1) }
+                    val c = Calendar.getInstance().apply { timeInMillis = displayedMonth; add(Calendar.MONTH, 1) }
                     displayedMonth = c.timeInMillis
-                }) { Text("›", fontSize = 24.sp, color = Green) }
+                }) { Text("›", fontSize = 28.sp, color = Green) }
             }
-            Row(Modifier.fillMaxWidth()) {
-                listOf("월", "화", "수", "목", "금", "토", "일").forEach { day ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+                listOf("일", "월", "화", "수", "목", "금", "토").forEachIndexed { index, day ->
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text(day, color = if (day == "일") Color(0xFFD16B6B) else Color.Gray, fontSize = 11.sp)
+                        Text(day, color = when (index) { 0 -> Color(0xFFD45B5B); 6 -> Color(0xFF477DB8); else -> Color.Gray }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1879,21 +1848,50 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                         val dayNumber = week * 7 + weekday - firstDayOffset + 1
                         if (dayNumber in 1..daysInMonth) {
                             val date = String.format(Locale.KOREA, "%04d.%02d.%02d", year, monthIndex + 1, dayNumber)
+                            val lunarText = if (lunarConverter.setSolarDate(year, monthIndex + 1, dayNumber)) {
+                                val lunarDay = lunarConverter.lunarDay
+                                (if (lunarDay == 1) "${lunarConverter.lunarMonth}월" else lunarDay.toString()) +
+                                    if (lunarConverter.isIntercalation) " 윤" else ""
+                            } else ""
                             val marked = date in markedDates
                             val selected = date == selectedDate
-                            Box(Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
-                                .background(when { selected -> Color(0xFFB7DCC2); marked -> Color(0xFFE5F2E8); else -> Color.Transparent }, RoundedCornerShape(9.dp))
-                                .clickable { onDateSelected(date) }, contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text(dayNumber.toString(), color = if (weekday == 6) Color(0xFFD16B6B) else Ink, fontSize = 12.sp, fontWeight = if (selected || marked) FontWeight.Bold else FontWeight.Normal)
-                                    if (marked) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
-                                }
+                            val isToday = date == today
+                            Column(
+                                Modifier.weight(1f).height(62.dp).padding(1.dp)
+                                    .background(
+                                        when {
+                                            selected -> Color(0xFFD7EBDD)
+                                            marked -> Color(0xFFEAF5ED)
+                                            isToday -> Color(0xFFF1F5F2)
+                                            else -> Color.Transparent
+                                        }, RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { onDateSelected(date) }
+                                    .padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    dayNumber.toString(),
+                                    color = when (weekday) { 0 -> Color(0xFFD45B5B); 6 -> Color(0xFF477DB8); else -> Ink },
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected || isToday || marked) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(lunarText, color = Color(0xFF858585), fontSize = 9.sp, maxLines = 1)
+                                if (marked) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
                             }
-                        } else Spacer(Modifier.weight(1f).aspectRatio(1f))
+                        } else {
+                            Spacer(Modifier.weight(1f).height(62.dp))
+                        }
                     }
                 }
             }
-            Text("연한 초록색 날짜는 일정 또는 진료 기록이 있는 날입니다.", color = Color.Gray, fontSize = 10.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(7.dp).background(Green, RoundedCornerShape(50)))
+                Text("일정 등록일", color = Color.Gray, fontSize = 10.sp)
+                Spacer(Modifier.weight(1f))
+                Text("양력 · 음력 함께 표시", color = Color.Gray, fontSize = 10.sp)
+            }
         }
     }
 }

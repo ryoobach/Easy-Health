@@ -13,9 +13,9 @@ android {
         applicationId = if (testApp) "com.ryoo.easyhealth.test143" else "com.ryoo.easyhealth"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "1.60"
-        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.60 TEST" else "Easy Health"
+        versionCode = 61
+        versionName = "1.61"
+        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.61 TEST" else "Easy Health"
         buildConfigField("String", "BUILD_DATE", "\"\u0024{LocalDate.now()}\"")
     }
     signingConfigs {
@@ -49,6 +49,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("com.github.usingsky:KoreanLunarCalendar:0.4.0")
     implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")

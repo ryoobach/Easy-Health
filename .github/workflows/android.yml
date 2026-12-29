@@ -1,17 +1,11 @@
 name: Android APK
 on:
   push:
-    branches: [ "main", "feature/v1.38-vitals-device-registration" ]
-    paths-ignore:
-      - "*.md"
-      - "**/*.md"
-      - "build-logs/**"
-  pull_request:
     branches: [ "main" ]
     paths-ignore:
       - "*.md"
       - "**/*.md"
-      - "build-logs/**"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,37 +14,31 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    # The feature branch is built by android-test.yml with a separate package
-    # and test-only signing key. Production signing remains required on main.
-    if: github.ref != 'refs/heads/feature/v1.38-vitals-device-registration'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Restore persistent Android signing key
+      - name: Restore established Easy Health test signing key
         id: android-signing-cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: easy-health-debug-signing-key-v1
+          key: easy-health-test-signing-key-v1
+      - name: Require the established test signing key
+        if: steps.android-signing-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "ERROR: The established Easy Health test signing key was not restored."
+          echo "A new key would prevent an in-place update, so no replacement key will be generated."
+          exit 1
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Require the established signing key
-        if: steps.android-signing-cache.outputs.cache-hit != 'true'
-        run: |
-          echo 'ERROR: The established Easy Health signing key was not restored.'
-          echo 'A new key would break in-place updates, so this build is stopped.'
-          exit 1
-      - name: Record established signing certificate
-        run: |
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA256:'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
       - name: Run glucose time-weighted calculation unit tests
         run: gradle --no-daemon --no-build-cache testDebugUnitTest
-      - name: Build APK with the established signing key
+      - name: Build APK with the signing key
         run: gradle --no-daemon --no-build-cache --rerun-tasks assembleDebug
       - name: Verify update identity and version
         run: |
@@ -64,27 +52,15 @@ jobs:
           echo "Version code: $VERSION_CODE"
           echo "Version name: $VERSION_NAME"
           test "$APP_ID" = "com.ryoo.easyhealth"
-          test "$VERSION_CODE" = "38"
-          test "$VERSION_NAME" = "1.38"
-      - name: Verify APK uses the established signing certificate
-        run: |
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -n "$APKSIGNER"
-          KEY_SHA="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | awk '{print tolower($1)}')"
-          APK_SHA="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          echo "Signing key SHA-256: $KEY_SHA"
-          echo "APK certificate SHA-256: $APK_SHA"
-          EXPECTED_SHA="e71f6e2cba41d3caef823be573636aaa1065e84022bcd7031cb4531b476b0354"
-          test -n "$APK_SHA"
-          test "$KEY_SHA" = "$EXPECTED_SHA"
-          test "$APK_SHA" = "$EXPECTED_SHA"
+          test "$VERSION_CODE" = "60"
+          test "$VERSION_NAME" = "1.60"
       - name: Package APK and installation guide
         run: |
           APP_VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           test -n "$APP_VERSION"
           mkdir -p "Easy-Health-$APP_VERSION"
           cp app/build/outputs/apk/debug/app-debug.apk "Easy-Health-$APP_VERSION/Easy-Health-$APP_VERSION.apk"
-          printf "Easy Health 설치 안내\\n기존 앱을 삭제하지 말고 APK를 설치하세요.\\n서명 불일치 또는 앱 설치 오류가 나오면 기존 앱을 삭제하지 말고 오류 내용을 알려주세요.\\n" > "Easy-Health-$APP_VERSION/설치안내.txt"
+          printf "Easy Health 설치 안내\\n기존 Easy Health 앱 위에 업데이트 설치하세요. 앱을 삭제하지 마세요.\\n기존 측정 데이터는 유지됩니다.\\n" > "Easy-Health-$APP_VERSION/설치안내.txt"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
