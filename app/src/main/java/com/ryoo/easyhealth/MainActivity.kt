@@ -693,10 +693,10 @@ fun EasyHealthApp(context: Context) {
     var showAppInfo by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var ownerNameInput by remember { mutableStateOf(prefs.getString("owner_name", "") ?: "") }
-    var ownerSexInput by remember { mutableStateOf("") }
-    var ownerAgeInput by remember { mutableStateOf("") }
-    var ownerHeightInput by remember { mutableStateOf("") }
-    var showOwnerSetup by remember { mutableStateOf(ownerNameInput.isBlank()) }
+    var ownerSexInput by remember { mutableStateOf(personProfiles[selectedPerson]?.sex ?: "") }
+    var ownerAgeInput by remember { mutableStateOf(personProfiles[selectedPerson]?.age?.toString() ?: "") }
+    var ownerHeightInput by remember { mutableStateOf(personProfiles[selectedPerson]?.heightCm?.toString() ?: "") }
+    var showOwnerSetup by remember { mutableStateOf(ownerNameInput.isBlank() || personProfiles[selectedPerson]?.let { it.sex.isBlank() || it.age == null || it.heightCm == null } != false) }
     var deleteTarget by remember { mutableStateOf<VitalRecord?>(null) }
     var reportPeriod by remember { mutableStateOf((prefs.getString("last_report_period", "1개월") ?: "1개월").let { when (it) { "월간" -> "1개월"; "분기별" -> "3개월"; else -> it } }) }
     var selectedReportVital by remember { mutableStateOf(prefs.getString("last_report_vital", "혈당") ?: "혈당") }
