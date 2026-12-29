@@ -1963,3 +1963,5 @@ private fun AppointmentDialog(existing: HospitalAppointment?, initialDate: Strin
         confirmButton = { TextButton(onClick = { if (hospital.isNotBlank()) onSave(hospital.trim(), date.trim(), time.trim(), memo.trim(), status) }) { Text("저장") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
 }
+
+// Build trigger: Easy Health test 1.64
