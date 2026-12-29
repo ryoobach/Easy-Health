@@ -28,7 +28,7 @@ jobs:
       - name: Download approved shared creator icon
         run: |
           mkdir -p app/src/main/res/drawable-nodpi
-          curl --fail --location --retry 3 --output app/src/main/res/drawable-nodpi/js_logo.png https://raw.githubusercontent.com/ryoobach/build_standard/main/js_logo.png
+          curl --fail --location --retry 3 --output app/src/main/res/drawable-nodpi/js_logo.png https://raw.githubusercontent.com/ryoobach/build_standard/main/js_choiPD_icon.png
           test -s app/src/main/res/drawable-nodpi/js_logo.png
       - uses: actions/setup-java@v4
         with:
