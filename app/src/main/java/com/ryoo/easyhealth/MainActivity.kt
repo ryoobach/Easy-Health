@@ -962,11 +962,46 @@ fun EasyHealthApp(context: Context) {
                     HospitalCalendar(
                         selectedDate = selectedAppointmentDate,
                         markedDates = visibleDates,
-                        onDateSelected = {
+                        onDateSelected = { selectedAppointmentDate = it },
+                        onDateDoubleClicked = {
                             selectedAppointmentDate = it
                             showDayRecordDialog = true
                         }
                     )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${selectedAppointmentDate} 기록", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            ScrollableTabRow(
+                                selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
+                                containerColor = Color.Transparent, edgePadding = 0.dp
+                            ) {
+                                listOf("기념일", "일정", "메모", "근무").forEach { label ->
+                                    Tab(selected = selectedDayTab == label, onClick = { selectedDayTab = label }, text = { Text(label) })
+                                }
+                            }
+                            when (selectedDayTab) {
+                                "기념일" -> Text(anniversaryNotes[selectedAppointmentDate]?.takeIf { it.isNotBlank() } ?: "등록된 기념일이 없습니다.", color = Ink, fontSize = 13.sp)
+                                "일정" -> {
+                                    val dayItems = appointments.filter { it.date == selectedAppointmentDate }.sortedBy { it.time }
+                                    if (dayItems.isEmpty()) Text("등록된 일정이 없습니다.", color = Color.Gray, fontSize = 13.sp)
+                                    dayItems.forEach { item ->
+                                        Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                            Text("${item.time}  ${item.hospital}", color = Ink, fontWeight = FontWeight.SemiBold)
+                                            if (item.memo.isNotBlank()) Text(item.memo, color = Color.Gray, fontSize = 12.sp)
+                                            Text(item.status, color = Green, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                "메모" -> Text(calendarMemos[selectedAppointmentDate]?.takeIf { it.isNotBlank() } ?: "등록된 메모가 없습니다.", color = Ink, fontSize = 13.sp)
+                                "근무" -> Text(workNotes[selectedAppointmentDate]?.takeIf { it.isNotBlank() } ?: "등록된 근무 기록이 없습니다.", color = Ink, fontSize = 13.sp)
+                            }
+                            Text("날짜를 두 번 누르면 입력·편집할 수 있습니다.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
                     if (showDayRecordDialog) {
                         Dialog(onDismissRequest = { showDayRecordDialog = false }) {
                             Card(
@@ -1883,7 +1918,7 @@ private fun RecordDialog(
 }
 
 @Composable
-private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onDateSelected: (String) -> Unit) {
+private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onDateSelected: (String) -> Unit, onDateDoubleClicked: (String) -> Unit) {
     val selectedCalendar = remember(selectedDate) {
         Calendar.getInstance().apply {
             try { time = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).parse(selectedDate) ?: Date() } catch (_: Exception) { }
@@ -1949,7 +1984,10 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                                             else -> Color.Transparent
                                         }, RoundedCornerShape(8.dp)
                                     )
-                                    .clickable { onDateSelected(date) }
+                                    .combinedClickable(
+                                        onClick = { onDateSelected(date) },
+                                        onDoubleClick = { onDateDoubleClicked(date) }
+                                    )
                                     .padding(vertical = 5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
