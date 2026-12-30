@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.70 calendar and work improvements; retry after compile fix.
+// Build trigger: Easy Health 1.70 calendar and work improvements; retry after compile fix and gesture opt-in.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
