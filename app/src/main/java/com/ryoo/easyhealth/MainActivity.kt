@@ -977,6 +977,10 @@ fun EasyHealthApp(context: Context) {
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("${selectedAppointmentDate} 기록", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            val monthKey = selectedAppointmentDate.take(7)
+                            val monthUnits = workUnits.filterKeys { it.startsWith(monthKey) }.values.sumOf { it.toDoubleOrNull() ?: 0.0 }
+                            val monthDays = workUnits.filter { it.key.startsWith(monthKey) && (it.value.toDoubleOrNull() ?: 0.0) > 0.0 }.size
+                            Text("월 근무 합계: $monthDays일 · ${String.format(Locale.KOREA, "%.1f", monthUnits)}품", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             ScrollableTabRow(
                                 selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
                                 containerColor = Color.Transparent, edgePadding = 0.dp
@@ -1972,6 +1976,28 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
     val daysInMonth = month.getActualMaximum(Calendar.DAY_OF_MONTH)
     val today = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date())
     val lunarConverter = remember { KoreanLunarCalendar.getInstance() }
+    val calendarEvents = remember(year) {
+        val events = mutableMapOf<String, String>()
+        val holidays = mapOf("01.01" to "신정", "03.01" to "삼일절", "05.05" to "어린이날", "06.06" to "현충일", "08.15" to "광복절", "10.03" to "개천절", "10.09" to "한글날", "12.25" to "성탄절")
+        holidays.forEach { (md, name) -> events["%04d.%s".format(Locale.KOREA, year, md)] = name }
+        val terms = mapOf("01.06" to "소한", "01.20" to "대한", "02.04" to "입춘", "02.19" to "우수", "03.06" to "경칩", "03.21" to "춘분", "04.05" to "청명", "04.20" to "곡우", "05.06" to "입하", "05.21" to "소만", "06.06" to "망종", "06.21" to "하지", "07.07" to "소서", "07.23" to "대서", "08.08" to "입추", "08.23" to "처서", "09.08" to "백로", "09.23" to "추분", "10.08" to "한로", "10.23" to "상강", "11.07" to "입동", "11.22" to "소설", "12.07" to "대설", "12.22" to "동지")
+        terms.forEach { (md, name) -> events.putIfAbsent("%04d.%s".format(Locale.KOREA, year, md), name) }
+        val lunar = KoreanLunarCalendar.getInstance()
+        fun addLunarHoliday(month: Int, day: Int, label: String, offsets: IntRange) {
+            if (lunar.setLunarDate(year, month, day, false)) {
+                val base = Calendar.getInstance().apply { set(lunar.solarYear, lunar.solarMonth - 1, lunar.solarDay, 12, 0, 0) }
+                offsets.forEach { offset ->
+                    val c = (base.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, offset) }
+                    val key = SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(c.time)
+                    events[key] = label
+                }
+            }
+        }
+        addLunarHoliday(1, 1, "설날", -1..1)
+        addLunarHoliday(8, 15, "추석", -1..1)
+        addLunarHoliday(4, 8, "부처님오신날", 0..0)
+        events
+    }
 
     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2006,7 +2032,9 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                                 (if (lunarDay == 1) "${lunarConverter.lunarMonth}월" else lunarDay.toString()) +
                                     if (lunarConverter.isIntercalation) " 윤" else ""
                             } else ""
-                            val marked = date in markedDates
+                            val eventLabel = calendarEvents[date]
+                            val marked = date in markedDates || eventLabel != null
+                            val isHoliday = eventLabel != null && eventLabel !in listOf("소한", "대한", "입춘", "우수", "경칩", "춘분", "청명", "곡우", "입하", "소만", "망종", "하지", "소서", "대서", "입추", "처서", "백로", "추분", "한로", "상강", "입동", "소설", "대설", "동지")
                             val selected = date == selectedDate
                             val isToday = date == today
                             Column(
@@ -2039,7 +2067,8 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                                     )
                                     Text("음$lunarText", color = Color(0xFF405B4A), fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 }
-                                if (marked) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
+                                if (eventLabel != null) Text(eventLabel, color = if (isHoliday) Color(0xFFD45B5B) else Color(0xFF8A6D1D), fontSize = 7.sp, maxLines = 1)
+                                else if (date in markedDates) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
                             }
                         } else {
                             Spacer(Modifier.weight(1f).height(68.dp))
@@ -2049,9 +2078,11 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.size(7.dp).background(Green, RoundedCornerShape(50)))
-                Text("일정 등록일", color = Color.Gray, fontSize = 10.sp)
+                Text("일정", color = Color.Gray, fontSize = 10.sp)
+                Text("공휴일", color = Color(0xFFD45B5B), fontSize = 10.sp)
+                Text("24절기", color = Color(0xFF8A6D1D), fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
-                Text("양력 · 음력 병기", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text("양력 · 음력", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
