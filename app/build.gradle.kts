@@ -1,4 +1,4 @@
-// Easy Health test build 1.66
+// Easy Health test build 1.67
 import java.time.LocalDate
 
 plugins {
@@ -14,9 +14,9 @@ android {
         applicationId = if (testApp) "com.ryoo.easyhealth.test143" else "com.ryoo.easyhealth"
         minSdk = 26
         targetSdk = 35
-        versionCode = 66
-        versionName = "1.66"
-        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.66 TEST" else "Easy Health"
+        versionCode = 67
+        versionName = "1.67"
+        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.67 TEST" else "Easy Health"
         buildConfigField("String", "BUILD_DATE", "\"\u0024{LocalDate.now()}\"")
     }
     signingConfigs {
