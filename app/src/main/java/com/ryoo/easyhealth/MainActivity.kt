@@ -1366,7 +1366,7 @@ fun EasyHealthApp(context: Context) {
                     }
                     
                 }
-                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                else -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("기기 설정", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
                     Button(onClick = { showRegisterDeviceDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("기기 등록")
@@ -1439,6 +1439,7 @@ fun EasyHealthApp(context: Context) {
                 Button(onClick = { showBluetoothSearch = true; requestBluetoothScan() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Bluetooth, null); Spacer(Modifier.width(6.dp)); Text("블루투스 기기 찾기")
                 }
+                OutlinedButton(onClick = { if (!registeredDevices.contains("체중계")) registeredDevices.add("체중계"); if (!enabledDevices.contains("체중계")) enabledDevices.add("체중계"); prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString()).putString("enabled_devices", JSONArray(enabledDevices).toString()).apply(); showRegisterDeviceDialog = false; android.widget.Toast.makeText(context, "체중계가 등록되었습니다.", android.widget.Toast.LENGTH_LONG).show() }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("체중계 등록") }
             } },
             confirmButton = { TextButton(onClick = { showRegisterDeviceDialog = false }) { Text("닫기") } })
     }
