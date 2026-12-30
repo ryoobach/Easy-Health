@@ -424,9 +424,10 @@ fun EasyHealthApp(context: Context) {
                 activeBluetoothName = device.name
                 val normalizedName = device.name.lowercase()
                 val model = when {
-                    normalizedName.contains("omron") -> "OMRON HEM-7140T1"
+                    normalizedName.contains("omron") || normalizedName.contains("hem") || normalizedName.contains("7140") -> "OMRON HEM-7140T1"
                     normalizedName.contains("caresens") -> "CareSens Dual"
-                    else -> "Contour Plus ONE"
+                    normalizedName.contains("contour") -> "Contour Plus ONE"
+                    else -> device.name
                 }
                 if (!registeredDevices.contains(model)) registeredDevices.add(model)
                 prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString()).apply()
