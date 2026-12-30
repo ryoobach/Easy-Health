@@ -10,8 +10,8 @@ android {
         applicationId = "com.ryoo.easyhealth"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "1.60"
+        versionCode = 61
+        versionName = "1.61"
     }
     // Sign with the established Easy Health test key used by the installed v1.59 APK.
     // Keep this identity stable so Android can update the existing installation.
