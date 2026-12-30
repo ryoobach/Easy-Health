@@ -1532,10 +1532,14 @@ fun EasyHealthApp(context: Context) {
                                             Text("연결 방법 보기", color = Green, fontSize = 11.sp)
                                         }
                                     }
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { deviceDeleteTarget = device.first }) {
+                                        Text("삭제", color = Color.Red, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
-                        Text("짧게 누르면 초기 화면에 표시할 항목을 바꾸고, 길게 누르면 등록 삭제 확인창이 열립니다.", color = Color.Gray, fontSize = 11.sp)
+                        Text("체크로 초기 화면 표시 여부를 바꾸고, 삭제 버튼으로 등록된 기기를 제거할 수 있습니다.", color = Color.Gray, fontSize = 11.sp)
                     }
                     Text("일반 기기는 측정기를 페어링 모드로 설정한 뒤 휴대폰 블루투스에서 검색·등록해 주세요. Contour Plus ONE과 CareSens Dual은 각 기기별 연결 방법을 확인할 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
                 }
@@ -1596,7 +1600,12 @@ fun EasyHealthApp(context: Context) {
                 registeredDevices.remove(target); enabledDevices.remove(target)
                 val remainingBluetooth = JSONArray()
                 savedBluetoothMeters.removeAll { item ->
-                    val matches = item.optString("model") == target
+                    val model = item.optString("model")
+                    val deviceName = item.optString("name")
+                    val matches = model == target || (target == "OMRON HEM-7140T1" &&
+                        (deviceName.contains("omron", ignoreCase = true) ||
+                         deviceName.contains("hem", ignoreCase = true) ||
+                         deviceName.contains("7140", ignoreCase = true)))
                     if (!matches) remainingBluetooth.put(item)
                     matches
                 }
