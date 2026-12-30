@@ -67,6 +67,65 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.OutputStreamWriter
+import java.util.concurrent.Executors
+import android.os.Handler
+import android.os.Looper
+
+private object EasyHealthDiagnostics {
+    private val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+    private val executor = Executors.newSingleThreadExecutor()
+
+    fun record(message: String) {
+        val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.KOREA).format(Date())
+        synchronized(events) {
+            events.add("$stamp $message")
+            while (events.size > 100) events.removeAt(0)
+        }
+        Log.i("EasyHealth", message)
+    }
+
+    fun send(context: Context, registeredDevices: List<String>, callback: (Boolean, String) -> Unit) {
+        val snapshot = synchronized(events) { events.toList() }
+        val details = JSONObject()
+            .put("device_model", android.os.Build.MODEL)
+            .put("android_version", android.os.Build.VERSION.RELEASE)
+            .put("app_version", BuildConfig.VERSION_NAME)
+            .put("registered_devices", JSONArray(registeredDevices))
+            .put("recent_events", JSONArray(snapshot))
+        executor.execute {
+            var connection: HttpURLConnection? = null
+            val result = try {
+                connection = (URL("http://192.168.0.102:8787/api/v1/logs").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                val payload = JSONObject()
+                    .put("app", "EasyHealth")
+                    .put("timestamp", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.KOREA).format(Date()))
+                    .put("version", BuildConfig.VERSION_NAME)
+                    .put("level", "INFO")
+                    .put("message", "사용자가 앱 진단 로그 전송을 요청했습니다.")
+                    .put("component", "EasyHealthDiagnostics")
+                    .put("metadata", details)
+                OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+                val code = connection.responseCode
+                if (code == 201 || code in 200..299) true to "Zorin LogHub에 로그를 기록했습니다."
+                else false to "LogHub 응답 오류 (HTTP $code)"
+            } catch (e: Exception) {
+                false to "전송 실패: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                connection?.disconnect()
+            }
+            Handler(Looper.getMainLooper()).post { callback(result.first, result.second) }
+        }
+    }
+}
 
 private val Green = Color(0xFF16834A)
 private val PaleGreen = Color(0xFFEAF5ED)
@@ -422,6 +481,7 @@ fun EasyHealthApp(context: Context) {
             override fun onDevices(devices: List<MeterCandidate>) { bluetoothCandidates = devices }
             override fun onConnected(device: MeterCandidate) {
                 activeBluetoothName = device.name
+                EasyHealthDiagnostics.record("블루투스 기기 연결 성공: ${device.name} (${device.address})")
                 val normalizedName = device.name.lowercase()
                 val model = when {
                     normalizedName.contains("omron") || normalizedName.contains("hem") || normalizedName.contains("7140") -> "OMRON HEM-7140T1"
@@ -430,6 +490,7 @@ fun EasyHealthApp(context: Context) {
                     else -> device.name
                 }
                 if (!registeredDevices.contains(model)) registeredDevices.add(model)
+                EasyHealthDiagnostics.record("측정기 등록: 모델=${model}, 검색 이름=${device.name}")
                 prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString()).apply()
                 val saved = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
                 val updated = JSONArray()
@@ -1300,6 +1361,21 @@ fun EasyHealthApp(context: Context) {
                     Button(onClick = { showRegisterDeviceDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("기기 등록")
                     }
+                    var logSendStatus by remember { mutableStateOf("") }
+                    OutlinedButton(
+                        onClick = {
+                            logSendStatus = "Zorin 머신으로 로그를 전송하고 있습니다..."
+                            EasyHealthDiagnostics.record("사용자가 로그 전송 버튼을 눌렀습니다.")
+                            EasyHealthDiagnostics.send(context, registeredDevices.toList()) { success, message ->
+                                logSendStatus = message
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Assessment, null); Spacer(Modifier.width(6.dp)); Text("로그를 Zorin 머신에 기록")
+                    }
+                    if (logSendStatus.isNotBlank()) Text(logSendStatus, color = if (logSendStatus.contains("기록했습니다")) Green else Color.Gray, fontSize = 11.sp)
                     if (registeredDevices.isEmpty()) {
                         Text("등록된 기기가 없습니다. 기기 등록 버튼을 눌러 추가해 주세요.", color = Color.Gray, modifier = Modifier.padding(vertical = 18.dp))
                     } else {
