@@ -462,6 +462,7 @@ fun EasyHealthApp(context: Context) {
     var personEditing by remember { mutableStateOf<PersonProfile?>(null) }
     var personDeleteTarget by remember { mutableStateOf<String?>(null) }
     var showDeviceInfo by remember { mutableStateOf(false) }
+    val savedBluetoothMeters = remember { mutableStateListOf<JSONObject>().apply { val saved = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]"); for (i in 0 until saved.length()) saved.optJSONObject(i)?.let { add(it) } } }
     var showTransferDialog by remember { mutableStateOf(false) }
     var transferMode by remember { mutableStateOf("보내기") }
     var transferStatus by remember { mutableStateOf("전송 방식을 선택해 주세요.") }
@@ -1470,8 +1471,15 @@ fun EasyHealthApp(context: Context) {
             text = { Text(target + " 기기를 삭제하시겠습니까?") },
             confirmButton = { TextButton(onClick = {
                 registeredDevices.remove(target); enabledDevices.remove(target)
+                val remainingBluetooth = JSONArray()
+                savedBluetoothMeters.removeAll { item ->
+                    val matches = item.optString("model") == target
+                    if (!matches) remainingBluetooth.put(item)
+                    matches
+                }
                 prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString())
-                    .putString("enabled_devices", JSONArray(enabledDevices).toString()).apply()
+                    .putString("enabled_devices", JSONArray(enabledDevices).toString())
+                    .putString("bluetooth_devices", remainingBluetooth.toString()).apply()
                 deviceDeleteTarget = null
             }) { Text("삭제", color = Color.Red) } },
             dismissButton = { TextButton(onClick = { deviceDeleteTarget = null }) { Text("취소") } })
@@ -1860,22 +1868,30 @@ fun EasyHealthApp(context: Context) {
         )
     }
     if (showDeviceInfo) {
-        val savedMeters = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
         AlertDialog(onDismissRequest = { showDeviceInfo = false }, title = { Text("블루투스 자동 가져오기") },
             text = {
                 Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(bluetoothStatus, color = Color.Gray, fontSize = 12.sp)
-                    if (savedMeters.length() == 0) Text("먼저 기기 설정에서 측정기를 등록해 주세요.")
-                    for (i in 0 until savedMeters.length()) {
-                        val item = savedMeters.optJSONObject(i) ?: continue
-                        Card(Modifier.fillMaxWidth().clickable {
-                            bluetoothStatus = "${item.optString("model")} 연결 중입니다."
-                            bluetoothClient.connectAddress(item.optString("name"), item.optString("address"), bluetoothListener)
-                        }) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(item.optString("model"), color = Ink, fontWeight = FontWeight.SemiBold)
-                                Text(item.optString("name"), color = Color.Gray, fontSize = 11.sp)
-                                Text("눌러서 측정 기록 가져오기", color = Green, fontSize = 11.sp)
+                    if (savedBluetoothMeters.isEmpty()) Text("등록된 블루투스 기기가 없습니다. 기기 설정에서 측정기를 등록해 주세요.")
+                    savedBluetoothMeters.toList().forEach { item ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable {
+                                    bluetoothStatus = "${item.optString("model")} 연결 중입니다."
+                                    bluetoothClient.connectAddress(item.optString("name"), item.optString("address"), bluetoothListener)
+                                }) {
+                                    Text(item.optString("model"), color = Ink, fontWeight = FontWeight.SemiBold)
+                                    Text(item.optString("name"), color = Color.Gray, fontSize = 11.sp)
+                                    Text("눌러서 측정 기록 가져오기", color = Green, fontSize = 11.sp)
+                                }
+                                TextButton(onClick = {
+                                    savedBluetoothMeters.remove(item)
+                                    val remaining = JSONArray()
+                                    savedBluetoothMeters.forEach { remaining.put(it) }
+                                    prefs.edit().putString("bluetooth_devices", remaining.toString()).apply()
+                                    EasyHealthDiagnostics.record("블루투스 자동 가져오기 기기 삭제: ${item.optString("model")} / ${item.optString("name")} / ${item.optString("address")}")
+                                    android.widget.Toast.makeText(context, "블루투스 기기 연결 정보가 삭제되었습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                                }) { Text("삭제", color = Color.Red) }
                             }
                         }
                     }
