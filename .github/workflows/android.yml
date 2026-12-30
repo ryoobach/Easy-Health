@@ -52,8 +52,8 @@ jobs:
           echo "Version code: $VERSION_CODE"
           echo "Version name: $VERSION_NAME"
           test "$APP_ID" = "com.ryoo.easyhealth"
-          test "$VERSION_CODE" = "60"
-          test "$VERSION_NAME" = "1.60"
+          test "$VERSION_CODE" = "61"
+          test "$VERSION_NAME" = "1.61"
       - name: Package APK and installation guide
         run: |
           APP_VERSION="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
