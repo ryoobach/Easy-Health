@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.70 calendar and work improvements; retry after compile fix and gesture opt-in.
+// Build trigger: Easy Health 1.71 calendar and work improvements; retry after compile fix and gesture opt-in.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
@@ -1454,7 +1454,7 @@ fun EasyHealthApp(context: Context) {
                     Text("기기 설정에서 측정기기를 등록하고 연결 상태를 확인합니다. 블루투스 자동 가져오기를 누른 뒤 기기를 선택하면 측정값을 가져올 수 있습니다. 기기별 연결 방법도 확인할 수 있습니다.")
                     Text("4. 건강 리포트", fontWeight = FontWeight.Bold, color = Ink)
                     Text("리포트 화면에서 1주일, 1개월, 3개월 또는 전체 기간의 기록을 확인할 수 있습니다. 필요한 건강 항목을 선택해 평균, 최고·최저값과 측정 추이를 살펴보세요.")
-                    Text("5. 병원 일정", fontWeight = FontWeight.Bold, color = Ink)
+                    Text("5. 일정 관리", fontWeight = FontWeight.Bold, color = Ink)
                     Text("일정에서 날짜와 시간을 등록하고 메모를 남길 수 있습니다.")
                     Text("참고: 화면의 색상과 기준은 일반적인 참고 정보이며 의료진의 진단을 대신하지 않습니다. 측정 조건과 개인별 목표에 따라 해석이 달라질 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
                 }
