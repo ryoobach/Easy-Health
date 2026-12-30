@@ -1,5 +1,5 @@
 // Easy Health test build 1.76
-// Build verification expects versionCode 75 and versionName 1.76.
+// Build verification expects versionCode 76 and versionName 1.76.
 import java.time.LocalDate
 
 plugins {
