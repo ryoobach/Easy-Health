@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.68 calendar and work improvements.
+// Build trigger: Easy Health 1.69 calendar and work improvements.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
@@ -980,7 +980,7 @@ fun EasyHealthApp(context: Context) {
                             val monthKey = selectedAppointmentDate.take(7)
                             val monthUnits = workUnits.filterKeys { it.startsWith(monthKey) }.values.sumOf { it.toDoubleOrNull() ?: 0.0 }
                             val monthDays = workUnits.filter { it.key.startsWith(monthKey) && (it.value.toDoubleOrNull() ?: 0.0) > 0.0 }.size
-                            Text("월 근무 합계: $monthDays일 · ${String.format(Locale.KOREA, "%.1f", monthUnits)}품", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("월 근무 합계: ${monthDays}일 · ${String.format(Locale.KOREA, "%.1f", monthUnits)}품", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             ScrollableTabRow(
                                 selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
                                 containerColor = Color.Transparent, edgePadding = 0.dp
