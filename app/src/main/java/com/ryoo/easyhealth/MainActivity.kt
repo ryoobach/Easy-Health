@@ -314,6 +314,21 @@ private fun riskFor(type: String, value: String, profile: PersonProfile? = null)
     }
 }
 
+private data class CalendarExercise(val id: String, val date: String, val name: String, val startTime: String, val endTime: String)
+private fun exerciseMinutes(item: CalendarExercise): Int {
+    fun minutes(value: String): Int? {
+        val p = value.split(":")
+        val h = p.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = p.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (h in 0..23 && m in 0..59) h * 60 + m else null
+    }
+    val start = minutes(item.startTime) ?: return 0
+    val end = minutes(item.endTime) ?: return 0
+    val duration = if (end > start) end - start else end + 1440 - start
+    return duration.coerceIn(0, 1439)
+}
+private fun formatExerciseMinutes(total: Int): String = "${total / 60}시간 ${total % 60}분"
+
 data class HospitalAppointment(val id: Int, val hospital: String, val date: String, val time: String, val memo: String, val status: String = "예정")
 
 private fun saveAppointments(context: Context, appointments: List<HospitalAppointment>) {
@@ -450,6 +465,18 @@ fun EasyHealthApp(context: Context) {
     val workNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     val workUnits = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work_units", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     val workStatuses = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work_status", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
+    val exerciseRecords = remember { mutableStateListOf<CalendarExercise>().apply {
+        try {
+            val a = JSONArray(prefs.getString("calendar_exercises", "[]") ?: "[]")
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                add(CalendarExercise(o.optString("id", UUID.randomUUID().toString()), o.optString("date"), o.optString("name"), o.optString("startTime"), o.optString("endTime")))
+            }
+        } catch (_: Exception) { }
+    } }
+    val exerciseTypes = remember { mutableStateListOf<String>().apply {
+        try { val a = JSONArray(prefs.getString("calendar_exercise_types", "[]") ?: "[]"); for (i in 0 until a.length()) { val name = a.optString(i).trim(); if (name.isNotBlank() && !contains(name)) add(name) } } catch (_: Exception) { }
+    } }
     var appointmentInitialDate by remember { mutableStateOf<String?>(null) }
     var appointmentDeleteTarget by remember { mutableStateOf<HospitalAppointment?>(null) }
     var showRecordDialog by remember { mutableStateOf(false) }
@@ -1039,7 +1066,7 @@ fun EasyHealthApp(context: Context) {
                     }
                 }
                 "일정" -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val visibleDates = appointments.map { it.date }.toSet()
+                    val visibleDates = (appointments.map { it.date } + exerciseRecords.map { it.date }).toSet()
                     HospitalCalendar(
                         selectedDate = selectedAppointmentDate,
                         markedDates = visibleDates,
@@ -1060,11 +1087,18 @@ fun EasyHealthApp(context: Context) {
                             val monthUnits = workUnits.filterKeys { it.startsWith(monthKey) }.values.sumOf { it.toDoubleOrNull() ?: 0.0 }
                             val monthDays = workUnits.filter { it.key.startsWith(monthKey) && (it.value.toDoubleOrNull() ?: 0.0) > 0.0 }.size
                             Text("월 근무 합계: ${monthDays}일 · ${String.format(Locale.KOREA, "%.1f", monthUnits)}품", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            val monthExercises = exerciseRecords.filter { it.date.startsWith(monthKey) }
+                            val exerciseDays = monthExercises.map { it.date }.distinct().size
+                            val exerciseTotalMinutes = monthExercises.sumOf { exerciseMinutes(it) }
+                            val averageExerciseMinutes = if (exerciseDays > 0) exerciseTotalMinutes / exerciseDays else 0
+                            Text("월 운동 합계: ${exerciseDays}일 · ${formatExerciseMinutes(exerciseTotalMinutes)} · 1일 평균 ${formatExerciseMinutes(averageExerciseMinutes)}", color = Green, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            val exerciseBreakdown = monthExercises.groupBy { it.name }.entries.joinToString("  ·  ") { (name, items) -> "${name} ${items.size}회 / ${formatExerciseMinutes(items.sumOf { exerciseMinutes(it) })}" }
+                            if (exerciseBreakdown.isNotBlank()) Text(exerciseBreakdown, color = Color.Gray, fontSize = 11.sp)
                             ScrollableTabRow(
-                                selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
+                                selectedTabIndex = listOf("기념일", "일정", "메모", "운동", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
                                 containerColor = Color.Transparent, edgePadding = 0.dp
                             ) {
-                                listOf("기념일", "일정", "메모", "근무").forEach { label ->
+                                listOf("기념일", "일정", "메모", "운동", "근무").forEach { label ->
                                     Tab(selected = selectedDayTab == label, onClick = { selectedDayTab = label }, text = { Text(label) })
                                 }
                             }
@@ -1082,6 +1116,13 @@ fun EasyHealthApp(context: Context) {
                                     }
                                 }
                                 "메모" -> Text(calendarMemos[selectedAppointmentDate]?.takeIf { it.isNotBlank() } ?: "등록된 메모가 없습니다.", color = Ink, fontSize = 13.sp)
+                                "운동" -> {
+                                    val dayExercises = exerciseRecords.filter { it.date == selectedAppointmentDate }.sortedBy { it.startTime }
+                                    if (dayExercises.isEmpty()) Text("등록된 운동 기록이 없습니다.", color = Color.Gray, fontSize = 13.sp)
+                                    dayExercises.forEach { item ->
+                                        Text("${item.name} · ${item.startTime}–${item.endTime} · ${formatExerciseMinutes(exerciseMinutes(item))}", color = Ink, fontSize = 12.sp)
+                                    }
+                                }
                                 "근무" -> {
                                     val status = workStatuses[selectedAppointmentDate].orEmpty()
                                     val units = workUnits[selectedAppointmentDate].orEmpty()
@@ -1112,10 +1153,10 @@ fun EasyHealthApp(context: Context) {
                                         TextButton(onClick = { showDayRecordDialog = false }) { Text("닫기") }
                                     }
                                     ScrollableTabRow(
-                                        selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
+                                        selectedTabIndex = listOf("기념일", "일정", "메모", "운동", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
                                         containerColor = Color.Transparent, edgePadding = 0.dp
                                     ) {
-                                        listOf("기념일", "일정", "메모", "근무").forEach { label ->
+                                        listOf("기념일", "일정", "메모", "운동", "근무").forEach { label ->
                                             Tab(selected = selectedDayTab == label, onClick = { selectedDayTab = label }, text = { Text(label) })
                                         }
                                     }
@@ -1155,6 +1196,88 @@ fun EasyHealthApp(context: Context) {
                                                 android.widget.Toast.makeText(context, "메모를 저장했습니다.", android.widget.Toast.LENGTH_SHORT).show()
                                                 showDayRecordDialog = false
                                             }, modifier = Modifier.fillMaxWidth()) { Text("저장") }
+                                        }
+                                        "운동" -> {
+                                            var exerciseNameInput by remember(selectedAppointmentDate) { mutableStateOf(exerciseTypes.firstOrNull() ?: "") }
+                                            var exerciseStartInput by remember(selectedAppointmentDate) { mutableStateOf("07:00") }
+                                            var exerciseEndInput by remember(selectedAppointmentDate) { mutableStateOf("08:00") }
+                                            val dayExercises = exerciseRecords.filter { it.date == selectedAppointmentDate }.sortedBy { it.startTime }
+                                            Text("운동 종목", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            OutlinedTextField(
+                                                value = exerciseNameInput,
+                                                onValueChange = { exerciseNameInput = it },
+                                                label = { Text("운동 종목 직접 입력") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            if (exerciseTypes.isNotEmpty()) {
+                                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    exerciseTypes.forEach { name ->
+                                                        FilterChip(selected = exerciseNameInput == name, onClick = { exerciseNameInput = name }, label = { Text(name, fontSize = 11.sp) })
+                                                    }
+                                                }
+                                            }
+                                            Text("운동 시작 / 종료 시간", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(onClick = {
+                                                    val p = exerciseStartInput.split(":")
+                                                    TimePickerDialog(context, { _, h, m -> exerciseStartInput = String.format(Locale.KOREA, "%02d:%02d", h, m) },
+                                                        p.getOrNull(0)?.toIntOrNull() ?: 7, p.getOrNull(1)?.toIntOrNull() ?: 0, true).show()
+                                                }, modifier = Modifier.weight(1f)) { Text("시작 ${exerciseStartInput}") }
+                                                OutlinedButton(onClick = {
+                                                    val p = exerciseEndInput.split(":")
+                                                    TimePickerDialog(context, { _, h, m -> exerciseEndInput = String.format(Locale.KOREA, "%02d:%02d", h, m) },
+                                                        p.getOrNull(0)?.toIntOrNull() ?: 8, p.getOrNull(1)?.toIntOrNull() ?: 0, true).show()
+                                                }, modifier = Modifier.weight(1f)) { Text("종료 ${exerciseEndInput}") }
+                                            }
+                                            Button(onClick = {
+                                                val name = exerciseNameInput.trim()
+                                                val entry = CalendarExercise(UUID.randomUUID().toString(), selectedAppointmentDate, name, exerciseStartInput, exerciseEndInput)
+                                                val duration = exerciseMinutes(entry)
+                                                if (name.isBlank()) {
+                                                    android.widget.Toast.makeText(context, "운동 종목을 입력해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+                                                } else if (duration <= 0) {
+                                                    android.widget.Toast.makeText(context, "시작 시간과 종료 시간을 확인해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    exerciseRecords.add(entry)
+                                                    if (!exerciseTypes.contains(name)) exerciseTypes.add(name)
+                                                    val savedRecords = JSONArray().apply {
+                                                        exerciseRecords.forEach { item ->
+                                                            put(JSONObject().put("id", item.id).put("date", item.date).put("name", item.name)
+                                                                .put("startTime", item.startTime).put("endTime", item.endTime))
+                                                        }
+                                                    }
+                                                    prefs.edit()
+                                                        .putString("calendar_exercises", savedRecords.toString())
+                                                        .putString("calendar_exercise_types", JSONArray(exerciseTypes).toString())
+                                                        .apply()
+                                                    exerciseNameInput = name
+                                                    android.widget.Toast.makeText(context, "운동 기록을 저장했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            }, modifier = Modifier.fillMaxWidth()) { Text("운동 기록 추가") }
+                                            if (dayExercises.isNotEmpty()) {
+                                                Text("이 날짜의 운동 기록", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                                dayExercises.forEach { item ->
+                                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text(item.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                                            Text("${item.startTime}–${item.endTime} · ${formatExerciseMinutes(exerciseMinutes(item))}", color = Color.Gray, fontSize = 11.sp)
+                                                        }
+                                                        TextButton(onClick = {
+                                                            exerciseRecords.removeAll { it.id == item.id }
+                                                            val savedRecords = JSONArray().apply {
+                                                                exerciseRecords.forEach { current ->
+                                                                    put(JSONObject().put("id", current.id).put("date", current.date).put("name", current.name)
+                                                                        .put("startTime", current.startTime).put("endTime", current.endTime))
+                                                                }
+                                                            }
+                                                            prefs.edit().putString("calendar_exercises", savedRecords.toString()).apply()
+                                                        }) { Text("삭제", color = Color.Red) }
+                                                    }
+                                                }
+                                            } else {
+                                                Text("운동 종목과 시작·종료 시간을 입력해 기록하세요.", color = Color.Gray, fontSize = 11.sp)
+                                            }
                                         }
                                         "근무" -> {
                                             var workStatusInput by remember(selectedAppointmentDate) { mutableStateOf(workStatuses[selectedAppointmentDate] ?: "") }
