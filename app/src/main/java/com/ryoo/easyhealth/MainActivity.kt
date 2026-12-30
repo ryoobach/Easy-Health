@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.67 single-click details and double-click editor.
+// Build trigger: Easy Health 1.68 calendar and work improvements.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
@@ -1035,12 +1035,17 @@ fun EasyHealthApp(context: Context) {
                                                 anniversaryNotes[selectedAppointmentDate] = it
                                                 prefs.edit().putString("calendar_anniversaries", JSONObject(anniversaryNotes.toMap()).toString()).apply()
                                             }, label = { Text("선택 날짜의 기념일") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                            Button(onClick = {
+                                                prefs.edit().putString("calendar_anniversaries", JSONObject(anniversaryNotes.toMap()).toString()).apply()
+                                                android.widget.Toast.makeText(context, "기념일을 저장했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showDayRecordDialog = false
+                                            }, modifier = Modifier.fillMaxWidth()) { Text("저장") }
                                         }
                                         "일정" -> {
                                             val dayAppointments = appointments.filter { it.date == selectedAppointmentDate }.sortedBy { it.time }
                                             if (dayAppointments.isEmpty()) Text("이 날짜에 등록된 일정이 없습니다.", color = Color.Gray, fontSize = 13.sp)
                                             dayAppointments.forEach { item ->
-                                                Row(Modifier.fillMaxWidth().clickable { editingAppointment = item; appointmentSection = if (item.status == "진료 완료") "지난 일정" else "예정 일정"; showAppointmentDialog = true }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Row(Modifier.fillMaxWidth().clickable { editingAppointment = item; appointmentSection = if (item.status == "완료") "지난 일정" else "예정 일정"; showAppointmentDialog = true }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     Column(Modifier.weight(1f)) {
                                                         Text(item.time + "  " + item.hospital, color = Ink, fontWeight = FontWeight.SemiBold)
                                                         if (item.memo.isNotBlank()) Text(item.memo, color = Color.Gray, fontSize = 11.sp)
@@ -1055,6 +1060,11 @@ fun EasyHealthApp(context: Context) {
                                                 calendarMemos[selectedAppointmentDate] = it
                                                 prefs.edit().putString("calendar_memos", JSONObject(calendarMemos.toMap()).toString()).apply()
                                             }, label = { Text("선택 날짜의 메모") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                                            Button(onClick = {
+                                                prefs.edit().putString("calendar_memos", JSONObject(calendarMemos.toMap()).toString()).apply()
+                                                android.widget.Toast.makeText(context, "메모를 저장했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showDayRecordDialog = false
+                                            }, modifier = Modifier.fillMaxWidth()) { Text("저장") }
                                         }
                                         "근무" -> {
                                             OutlinedTextField(value = workNotes[selectedAppointmentDate] ?: "", onValueChange = {
@@ -2054,9 +2064,9 @@ private fun AppointmentDialog(existing: HospitalAppointment?, initialDate: Strin
         }, hour, minute, true).show()
     }
 
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "병원 일정 등록" else "병원 일정 수정") },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "일정 등록" else "일정 수정") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = hospital, onValueChange = { hospital = it }, label = { Text("병원명") }, singleLine = true)
+            OutlinedTextField(value = hospital, onValueChange = { hospital = it }, label = { Text("일정 제목") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("날짜 (YYYY.MM.DD)") }, singleLine = true, modifier = Modifier.weight(1f))
                 IconButton(onClick = { showDatePicker() }) {
@@ -2069,12 +2079,12 @@ private fun AppointmentDialog(existing: HospitalAppointment?, initialDate: Strin
                     Icon(Icons.Default.AccessTime, contentDescription = "시간 선택", tint = Green)
                 }
             }
-            OutlinedTextField(value = memo, onValueChange = { memo = it }, label = { Text("진료 내용 / 메모") }, singleLine = true)
+            OutlinedTextField(value = memo, onValueChange = { memo = it }, label = { Text("내용 / 메모") }, singleLine = true)
             if (existing != null || initialStatus != null) {
                 Box {
-                    OutlinedButton(onClick = { statusMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("진료 상태: $status") }
+                    OutlinedButton(onClick = { statusMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("상태: $status") }
                     DropdownMenu(expanded = statusMenu, onDismissRequest = { statusMenu = false }) {
-                        listOf("예정", "진료 완료", "미방문", "취소").forEach { option ->
+                        listOf("예정", "완료", "미방문", "취소").forEach { option ->
                             DropdownMenuItem(text = { Text(option) }, onClick = { status = option; statusMenu = false })
                         }
                     }
