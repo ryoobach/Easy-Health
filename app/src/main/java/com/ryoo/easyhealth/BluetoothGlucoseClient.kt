@@ -49,6 +49,7 @@ class BluetoothGlucoseClient(private val context: Context) {
     private var requestedRecords = false
 
     companion object {
+        private val OMRON_SERVICE = UUID.fromString("0000fe4a-0000-1000-8000-00805f9b34fb")
         private val GLUCOSE_SERVICE = UUID.fromString("00001808-0000-1000-8000-00805f9b34fb")
         private val MEASUREMENT = UUID.fromString("00002a18-0000-1000-8000-00805f9b34fb")
         private val CONTEXT = UUID.fromString("00002a34-0000-1000-8000-00805f9b34fb")
@@ -77,11 +78,12 @@ class BluetoothGlucoseClient(private val context: Context) {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device ?: return
-                val name = result.scanRecord?.deviceName ?: safeName(device)
-                if (name.isNullOrBlank()) return
+                val advertisedOmron = result.scanRecord?.serviceUuids?.any { it.uuid == OMRON_SERVICE } == true
+                val rawName = result.scanRecord?.deviceName ?: safeName(device)
+                val name = rawName?.takeIf { it.isNotBlank() } ?: if (advertisedOmron) "OMRON HEM-7140T1" else return
                 val normalized = name.lowercase()
-                if (!normalized.contains("contour") && !normalized.contains("caresens") &&
-                    !normalized.contains("i-sens") && !normalized.contains("glucose")) return
+                if (!advertisedOmron && !normalized.contains("contour") && !normalized.contains("caresens") &&
+                    !normalized.contains("i-sens") && !normalized.contains("glucose") && !normalized.contains("omron")) return
                 val candidate = MeterCandidate(name, device.address, device)
                 found[device.address] = candidate
                 handler.post { this@BluetoothGlucoseClient.listener?.onDevices(found.values.toList()) }
@@ -182,6 +184,23 @@ class BluetoothGlucoseClient(private val context: Context) {
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 handler.post { listener?.onError("측정기 데이터 서비스를 찾지 못했습니다.") }
+                return
+            }
+            val omronService = g.getService(OMRON_SERVICE)
+            if (omronService != null) {
+                val profile = omronService.characteristics.joinToString { characteristic ->
+                    val properties = mutableListOf<String>()
+                    if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) properties.add("READ")
+                    if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) properties.add("WRITE")
+                    if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) properties.add("WRITE_NO_RESPONSE")
+                    if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) properties.add("NOTIFY")
+                    if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) properties.add("INDICATE")
+                    "${characteristic.uuid}(${properties.joinToString(",")})"
+                }
+                handler.post {
+                    activeDevice?.let { listener?.onConnected(it) }
+                    listener?.onStatus("OMRON FE4A 전용 서비스 연결 확인. GATT 특성: $profile. 측정기록 읽기 프로토콜은 별도 검증이 필요합니다.")
+                }
                 return
             }
             val service = g.getService(GLUCOSE_SERVICE)

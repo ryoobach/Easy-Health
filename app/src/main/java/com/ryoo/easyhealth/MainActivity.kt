@@ -78,6 +78,7 @@ private val devices = listOf(
     "Contour Plus ONE" to listOf("혈당"),
     "CareSens Dual" to listOf("혈당", "케톤"),
     "혈압계" to listOf("혈압"),
+    "OMRON HEM-7140T1" to listOf("혈압"),
     "체중계" to listOf("체중", "체지방률", "골격근량", "BMI"),
     "체온계" to listOf("체온"),
     "생활 기록" to listOf("식사", "운동", "수면", "특이사항"),
@@ -421,7 +422,12 @@ fun EasyHealthApp(context: Context) {
             override fun onDevices(devices: List<MeterCandidate>) { bluetoothCandidates = devices }
             override fun onConnected(device: MeterCandidate) {
                 activeBluetoothName = device.name
-                val model = if (device.name.lowercase().contains("caresens")) "CareSens Dual" else "Contour Plus ONE"
+                val normalizedName = device.name.lowercase()
+                val model = when {
+                    normalizedName.contains("omron") -> "OMRON HEM-7140T1"
+                    normalizedName.contains("caresens") -> "CareSens Dual"
+                    else -> "Contour Plus ONE"
+                }
                 if (!registeredDevices.contains(model)) registeredDevices.add(model)
                 prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString()).apply()
                 val saved = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
@@ -1332,6 +1338,7 @@ fun EasyHealthApp(context: Context) {
         val helpText = when (helpName) {
             "Contour Plus ONE" -> "1. 측정기 전원을 끕니다.\n2. OK 버튼을 길게 눌러 블루투스 표시가 깜박이도록 합니다.\n3. Easy Health에서 기기 등록 → 블루투스 기기 찾기를 누릅니다.\n4. 검색된 Contour Plus ONE을 선택해 연결합니다."
             "CareSens Dual" -> "1. 측정기에서 S 버튼을 약 3초 누릅니다.\n2. YES → BT → PAIR 순서로 선택합니다.\n3. Easy Health에서 기기 등록 → 블루투스 기기 찾기를 누릅니다.\n4. 검색된 CareSens 기기를 선택하고 측정기 화면의 PIN 안내에 따라 연결합니다."
+            "OMRON HEM-7140T1" -> "1. 혈압계의 Connection 버튼으로 Bluetooth를 켭니다.\n2. Connection 버튼을 눌러 화면에 P가 깜빡이게 합니다.\n3. Easy Health에서 블루투스 기기 찾기를 실행하고 OMRON HEM-7140T1을 선택합니다.\n4. 연결되면 FE4A 전용 GATT 서비스 연결을 확인합니다. 현재 이 빌드는 장치 검색·페어링 확인 단계이며 측정기록 자동 가져오기는 프로토콜 검증 후 활성화됩니다."
             else -> "1. 측정기를 켜고 블루투스 페어링 모드로 설정합니다.\n2. 휴대폰 설정의 블루투스에서 기기를 검색해 등록합니다.\n3. Easy Health의 기기 등록에서 해당 측정 항목을 활성화합니다.\n4. 자동 가져오기는 기기별 데이터 전송 방식이 지원되는 경우에 사용할 수 있습니다."
         }
         AlertDialog(onDismissRequest = { deviceHelpTarget = null }, title = { Text("$helpName 연결 방법") },
@@ -1341,7 +1348,7 @@ fun EasyHealthApp(context: Context) {
     if (showRegisterDeviceDialog) {
         AlertDialog(onDismissRequest = { showRegisterDeviceDialog = false }, title = { Text("기기 등록") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Contour Plus ONE: 전원을 끄고 OK 버튼을 파란 불이 깜박일 때까지 길게 누르세요. CareSens Dual: S 버튼을 3초 누르고 YES → BT → PAIR를 선택하세요. 측정기 화면의 PIN이 휴대폰에 표시되면 확인해 주세요.", color = Color.Gray, fontSize = 12.sp)
+                Text("Contour Plus ONE: 전원을 끄고 OK 버튼을 파란 불이 깜박일 때까지 길게 누르세요. CareSens Dual: S 버튼을 3초 누르고 YES → BT → PAIR를 선택하세요. OMRON HEM-7140T1: Connection 버튼으로 Bluetooth를 켠 뒤 P가 깜빡이는 상태에서 검색하세요.", color = Color.Gray, fontSize = 12.sp)
                 Button(onClick = { showBluetoothSearch = true; requestBluetoothScan() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Bluetooth, null); Spacer(Modifier.width(6.dp)); Text("블루투스 기기 찾기")
                 }

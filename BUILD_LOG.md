@@ -21,3 +21,11 @@
 - Test signing: PASS — existing isolated test signing key restored from Actions cache; initial key-generation step skipped; APK certificate verification passed.
 - Artifact: Easy-Health-1.66-Test (artifact ID 18211158141), containing Easy-Health-1.66-Test.apk and 설치안내.txt.
 - Scope note: this is the isolated test package, separate from the production package and its data. The production signing-key recovery issue recorded in v1.60 remains separate and was not bypassed.
+
+## v1.72 TEST
+- Date: 2026-12-30
+- Target: OMRON HEM-7140T1 BLE discovery and FE4A GATT connection inspection.
+- Changes: recognize FE4A advertisements even when the device name is absent; register the connected device as OMRON HEM-7140T1; expose FE4A characteristic UUIDs/properties in connection status.
+- Limitation: measurement-history command/response protocol is not yet verified; SYS/DIA/pulse import is not claimed as complete.
+- Package: isolated test application `com.ryoo.easyhealth.test143`; production package/signing identity unchanged.
+- Build result: pending GitHub Actions.
