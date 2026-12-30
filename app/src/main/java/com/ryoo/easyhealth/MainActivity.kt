@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.69 calendar and work improvements; retry after compile fix.
+// Build trigger: Easy Health 1.70 calendar and work improvements; retry after compile fix.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
@@ -1956,6 +1956,7 @@ private fun RecordDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onDateSelected: (String) -> Unit, onDateDoubleClicked: (String) -> Unit) {
     val selectedCalendar = remember(selectedDate) {
