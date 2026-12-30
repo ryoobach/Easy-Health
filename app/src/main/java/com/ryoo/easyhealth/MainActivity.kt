@@ -374,6 +374,7 @@ fun EasyHealthApp(context: Context) {
     var appointmentSection by remember { mutableStateOf("예정 일정") }
     var selectedAppointmentDate by remember { mutableStateOf(SimpleDateFormat("yyyy.MM.dd", Locale.KOREA).format(Date())) }
     var selectedDayTab by remember { mutableStateOf("일정") }
+    var showDayRecordDialog by remember { mutableStateOf(false) }
     val anniversaryNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_anniversaries", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     val calendarMemos = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_memos", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     val workNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
@@ -961,48 +962,72 @@ fun EasyHealthApp(context: Context) {
                     HospitalCalendar(
                         selectedDate = selectedAppointmentDate,
                         markedDates = visibleDates,
-                        onDateSelected = { selectedAppointmentDate = it }
+                        onDateSelected = {
+                            selectedAppointmentDate = it
+                            showDayRecordDialog = true
+                        }
                     )
-                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(selectedAppointmentDate.replace(".", "년 ", false).let { it.substringBeforeLast("년 ") + "월 " + it.substringAfterLast("년 ") + "일" }, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            ScrollableTabRow(selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0), containerColor = Color.Transparent, edgePadding = 0.dp) {
-                                listOf("기념일", "일정", "메모", "근무").forEach { label ->
-                                    Tab(selected = selectedDayTab == label, onClick = { selectedDayTab = label }, text = { Text(label) })
-                                }
-                            }
-                            when (selectedDayTab) {
-                                "기념일" -> {
-                                    OutlinedTextField(value = anniversaryNotes[selectedAppointmentDate] ?: "", onValueChange = {
-                                        anniversaryNotes[selectedAppointmentDate] = it
-                                        prefs.edit().putString("calendar_anniversaries", JSONObject(anniversaryNotes.toMap()).toString()).apply()
-                                    }, label = { Text("선택 날짜의 기념일") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                                }
-                                "일정" -> {
-                                    val dayAppointments = appointments.filter { it.date == selectedAppointmentDate }.sortedBy { it.time }
-                                    if (dayAppointments.isEmpty()) Text("이 날짜에 등록된 일정이 없습니다.", color = Color.Gray, fontSize = 13.sp)
-                                    dayAppointments.forEach { item ->
-                                        Row(Modifier.fillMaxWidth().clickable { editingAppointment = item; appointmentSection = if (item.status == "진료 완료") "지난 일정" else "예정 일정"; showAppointmentDialog = true }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(item.time + "  " + item.hospital, color = Ink, fontWeight = FontWeight.SemiBold)
-                                                if (item.memo.isNotBlank()) Text(item.memo, color = Color.Gray, fontSize = 11.sp)
-                                            }
-                                            Text(item.status, color = Green, fontSize = 11.sp)
+                    if (showDayRecordDialog) {
+                        Dialog(onDismissRequest = { showDayRecordDialog = false }) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            selectedAppointmentDate.replace(".", "년 ", false).let { it.substringBeforeLast("년 ") + "월 " + it.substringAfterLast("년 ") + "일" },
+                                            modifier = Modifier.weight(1f),
+                                            color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp
+                                        )
+                                        TextButton(onClick = { showDayRecordDialog = false }) { Text("닫기") }
+                                    }
+                                    ScrollableTabRow(
+                                        selectedTabIndex = listOf("기념일", "일정", "메모", "근무").indexOf(selectedDayTab).coerceAtLeast(0),
+                                        containerColor = Color.Transparent, edgePadding = 0.dp
+                                    ) {
+                                        listOf("기념일", "일정", "메모", "근무").forEach { label ->
+                                            Tab(selected = selectedDayTab == label, onClick = { selectedDayTab = label }, text = { Text(label) })
                                         }
                                     }
-                                    Button(onClick = { editingAppointment = null; appointmentInitialDate = selectedAppointmentDate; appointmentSection = "예정 일정"; showAppointmentDialog = true }) { Text("일정 추가") }
-                                }
-                                "메모" -> {
-                                    OutlinedTextField(value = calendarMemos[selectedAppointmentDate] ?: "", onValueChange = {
-                                        calendarMemos[selectedAppointmentDate] = it
-                                        prefs.edit().putString("calendar_memos", JSONObject(calendarMemos.toMap()).toString()).apply()
-                                    }, label = { Text("선택 날짜의 메모") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-                                }
-                                "근무" -> {
-                                    OutlinedTextField(value = workNotes[selectedAppointmentDate] ?: "", onValueChange = {
-                                        workNotes[selectedAppointmentDate] = it
-                                        prefs.edit().putString("calendar_work", JSONObject(workNotes.toMap()).toString()).apply()
-                                    }, label = { Text("근무 내용 또는 근무 형태") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                    when (selectedDayTab) {
+                                        "기념일" -> {
+                                            OutlinedTextField(value = anniversaryNotes[selectedAppointmentDate] ?: "", onValueChange = {
+                                                anniversaryNotes[selectedAppointmentDate] = it
+                                                prefs.edit().putString("calendar_anniversaries", JSONObject(anniversaryNotes.toMap()).toString()).apply()
+                                            }, label = { Text("선택 날짜의 기념일") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                        }
+                                        "일정" -> {
+                                            val dayAppointments = appointments.filter { it.date == selectedAppointmentDate }.sortedBy { it.time }
+                                            if (dayAppointments.isEmpty()) Text("이 날짜에 등록된 일정이 없습니다.", color = Color.Gray, fontSize = 13.sp)
+                                            dayAppointments.forEach { item ->
+                                                Row(Modifier.fillMaxWidth().clickable { editingAppointment = item; appointmentSection = if (item.status == "진료 완료") "지난 일정" else "예정 일정"; showAppointmentDialog = true }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(item.time + "  " + item.hospital, color = Ink, fontWeight = FontWeight.SemiBold)
+                                                        if (item.memo.isNotBlank()) Text(item.memo, color = Color.Gray, fontSize = 11.sp)
+                                                    }
+                                                    Text(item.status, color = Green, fontSize = 11.sp)
+                                                }
+                                            }
+                                            Button(onClick = { editingAppointment = null; appointmentInitialDate = selectedAppointmentDate; appointmentSection = "예정 일정"; showAppointmentDialog = true }) { Text("일정 추가") }
+                                        }
+                                        "메모" -> {
+                                            OutlinedTextField(value = calendarMemos[selectedAppointmentDate] ?: "", onValueChange = {
+                                                calendarMemos[selectedAppointmentDate] = it
+                                                prefs.edit().putString("calendar_memos", JSONObject(calendarMemos.toMap()).toString()).apply()
+                                            }, label = { Text("선택 날짜의 메모") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                                        }
+                                        "근무" -> {
+                                            OutlinedTextField(value = workNotes[selectedAppointmentDate] ?: "", onValueChange = {
+                                                workNotes[selectedAppointmentDate] = it
+                                                prefs.edit().putString("calendar_work", JSONObject(workNotes.toMap()).toString()).apply()
+                                            }, label = { Text("근무 내용 또는 근무 형태") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1929,13 +1954,18 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(
-                                    dayNumber.toString(),
-                                    color = when (weekday) { 0 -> Color(0xFFD45B5B); 6 -> Color(0xFF477DB8); else -> Ink },
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected || isToday || marked) FontWeight.Bold else FontWeight.Normal
-                                )
-                                Text("음 $lunarText", color = Color(0xFF405B4A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        dayNumber.toString(),
+                                        color = when (weekday) { 0 -> Color(0xFFD45B5B); 6 -> Color(0xFF477DB8); else -> Ink },
+                                        fontSize = 14.sp,
+                                        fontWeight = if (selected || isToday || marked) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    Text("음$lunarText", color = Color(0xFF405B4A), fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
                                 if (marked) Box(Modifier.size(4.dp).background(Green, RoundedCornerShape(50)))
                             }
                         } else {
@@ -1948,7 +1978,7 @@ private fun HospitalCalendar(selectedDate: String, markedDates: Set<String>, onD
                 Box(Modifier.size(7.dp).background(Green, RoundedCornerShape(50)))
                 Text("일정 등록일", color = Color.Gray, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
-                Text("위: 양력 날짜   아래: 음력 날짜", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text("양력 · 음력 병기", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
