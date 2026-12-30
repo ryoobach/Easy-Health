@@ -89,12 +89,21 @@ private object EasyHealthDiagnostics {
 
     fun send(context: Context, registeredDevices: List<String>, callback: (Boolean, String) -> Unit) {
         val snapshot = synchronized(events) { events.toList() }
+        val logcatText = try {
+            val process = ProcessBuilder("logcat", "-d", "-t", "250", "--pid=${android.os.Process.myPid()}").start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            process.waitFor()
+            output.takeLast(24000)
+        } catch (e: Exception) {
+            "logcat 읽기 제한 또는 오류: ${e.message ?: e.javaClass.simpleName}"
+        }
         val details = JSONObject()
             .put("device_model", android.os.Build.MODEL)
             .put("android_version", android.os.Build.VERSION.RELEASE)
             .put("app_version", BuildConfig.VERSION_NAME)
             .put("registered_devices", JSONArray(registeredDevices))
             .put("recent_events", JSONArray(snapshot))
+            .put("android_logcat", logcatText)
         executor.execute {
             var connection: HttpURLConnection? = null
             val result = try {
@@ -334,6 +343,7 @@ private fun cancelAppointmentReminder(context: Context, id: Int) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EasyHealthDiagnostics.record("Easy Health 앱 시작")
         setContent { EasyHealthApp(this) }
     }
 }
