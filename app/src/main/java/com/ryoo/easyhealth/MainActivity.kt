@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Build trigger: Easy Health 1.81 calendar exercise logging and monthly workout totals.
+// Build trigger: Easy Health 1.82 exercise duration validation and monthly workout totals.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
 import android.app.Activity
@@ -324,7 +324,7 @@ private fun exerciseMinutes(item: CalendarExercise): Int {
     }
     val start = minutes(item.startTime) ?: return 0
     val end = minutes(item.endTime) ?: return 0
-    val duration = if (end > start) end - start else end + 1440 - start
+    val duration = when { end > start -> end - start; end < start -> end + 1440 - start; else -> 0 }
     return duration.coerceIn(0, 1439)
 }
 private fun formatExerciseMinutes(total: Int): String = "${total / 60}시간 ${total % 60}분"
