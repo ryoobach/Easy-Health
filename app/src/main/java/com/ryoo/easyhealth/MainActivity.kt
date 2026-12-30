@@ -1,5 +1,7 @@
 package com.ryoo.easyhealth
 
+// 1.83: explicit device removal and clean OMRON re-registration.
+
 // Build trigger: Easy Health 1.82 exercise duration validation and monthly workout totals.
 
 import com.github.usingsky.calendar.KoreanLunarCalendar
