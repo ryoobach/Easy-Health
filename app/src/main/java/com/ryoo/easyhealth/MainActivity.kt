@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// 1.83: explicit device removal and clean OMRON re-registration.
+// 1.84: retry build with explicit device removal and clean OMRON re-registration.
 
 // Build trigger: Easy Health 1.82 exercise duration validation and monthly workout totals.
 
