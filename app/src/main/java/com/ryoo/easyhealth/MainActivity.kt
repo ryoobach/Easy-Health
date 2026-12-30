@@ -378,6 +378,8 @@ fun EasyHealthApp(context: Context) {
     val anniversaryNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_anniversaries", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     val calendarMemos = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_memos", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     val workNotes = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
+    val workUnits = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work_units", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
+    val workStatuses = remember { mutableStateMapOf<String, String>().apply { try { val o = JSONObject(prefs.getString("calendar_work_status", "{}") ?: "{}"); o.keys().forEach { put(it, o.optString(it)) } } catch (_: Exception) { } } }
     var appointmentInitialDate by remember { mutableStateOf<String?>(null) }
     var appointmentDeleteTarget by remember { mutableStateOf<HospitalAppointment?>(null) }
     var showRecordDialog by remember { mutableStateOf(false) }
@@ -997,9 +999,14 @@ fun EasyHealthApp(context: Context) {
                                     }
                                 }
                                 "메모" -> Text(calendarMemos[selectedAppointmentDate]?.takeIf { it.isNotBlank() } ?: "등록된 메모가 없습니다.", color = Ink, fontSize = 13.sp)
-                                "근무" -> Text(workNotes[selectedAppointmentDate]?.takeIf { it.isNotBlank() } ?: "등록된 근무 기록이 없습니다.", color = Ink, fontSize = 13.sp)
+                                "근무" -> {
+                                    val status = workStatuses[selectedAppointmentDate].orEmpty()
+                                    val units = workUnits[selectedAppointmentDate].orEmpty()
+                                    Text(if (status.isBlank() && units.isBlank() && workNotes[selectedAppointmentDate].isNullOrBlank()) "등록된 근무 기록이 없습니다." else "근무형태: ${status.ifBlank { "미입력" }} · ${units.ifBlank { "0" }}품", color = Ink, fontSize = 13.sp)
+                                    workNotes[selectedAppointmentDate]?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color.Gray, fontSize = 12.sp) }
+                                }
                             }
-                            Text("날짜를 두 번 누르면 입력·편집할 수 있습니다.", color = Color.Gray, fontSize = 11.sp)
+                            Text("한 번 누르면 날짜별 기록을 보고, 두 번 누르면 입력·수정할 수 있습니다.", color = Color.Gray, fontSize = 11.sp)
                         }
                     }
                     if (showDayRecordDialog) {
@@ -1067,10 +1074,28 @@ fun EasyHealthApp(context: Context) {
                                             }, modifier = Modifier.fillMaxWidth()) { Text("저장") }
                                         }
                                         "근무" -> {
-                                            OutlinedTextField(value = workNotes[selectedAppointmentDate] ?: "", onValueChange = {
-                                                workNotes[selectedAppointmentDate] = it
-                                                prefs.edit().putString("calendar_work", JSONObject(workNotes.toMap()).toString()).apply()
-                                            }, label = { Text("근무 내용 또는 근무 형태") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                            var workStatusInput by remember(selectedAppointmentDate) { mutableStateOf(workStatuses[selectedAppointmentDate] ?: "") }
+                                            var workUnitsInput by remember(selectedAppointmentDate) { mutableStateOf(workUnits[selectedAppointmentDate] ?: "1") }
+                                            var workMemoInput by remember(selectedAppointmentDate) { mutableStateOf(workNotes[selectedAppointmentDate] ?: "") }
+                                            Text("근무형태", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                listOf("정상근무", "반일근무", "지각", "조퇴", "결근", "휴무").forEach { option ->
+                                                    FilterChip(selected = workStatusInput == option, onClick = { workStatusInput = option }, label = { Text(option, fontSize = 11.sp) })
+                                                }
+                                            }
+                                            OutlinedTextField(value = workUnitsInput, onValueChange = { workUnitsInput = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("인정 품수 (예: 1, 0.5, 1.5)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                                            OutlinedTextField(value = workMemoInput, onValueChange = { workMemoInput = it }, label = { Text("근무 메모") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                                            Button(onClick = {
+                                                workStatuses[selectedAppointmentDate] = workStatusInput
+                                                workUnits[selectedAppointmentDate] = workUnitsInput
+                                                workNotes[selectedAppointmentDate] = workMemoInput
+                                                prefs.edit()
+                                                    .putString("calendar_work_status", JSONObject(workStatuses.toMap()).toString())
+                                                    .putString("calendar_work_units", JSONObject(workUnits.toMap()).toString())
+                                                    .putString("calendar_work", JSONObject(workNotes.toMap()).toString()).apply()
+                                                android.widget.Toast.makeText(context, "근무 기록을 저장했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                                                showDayRecordDialog = false
+                                            }, modifier = Modifier.fillMaxWidth()) { Text("저장") }
                                         }
                                     }
                                 }
@@ -1426,7 +1451,7 @@ fun EasyHealthApp(context: Context) {
                     Text("4. 건강 리포트", fontWeight = FontWeight.Bold, color = Ink)
                     Text("리포트 화면에서 1주일, 1개월, 3개월 또는 전체 기간의 기록을 확인할 수 있습니다. 필요한 건강 항목을 선택해 평균, 최고·최저값과 측정 추이를 살펴보세요.")
                     Text("5. 병원 일정", fontWeight = FontWeight.Bold, color = Ink)
-                    Text("병원 일정에서 방문 날짜와 시간을 등록하고 메모를 남길 수 있습니다.")
+                    Text("일정에서 날짜와 시간을 등록하고 메모를 남길 수 있습니다.")
                     Text("참고: 화면의 색상과 기준은 일반적인 참고 정보이며 의료진의 진단을 대신하지 않습니다. 측정 조건과 개인별 목표에 따라 해석이 달라질 수 있습니다.", color = Color.Gray, fontSize = 12.sp)
                 }
             },
@@ -1434,7 +1459,7 @@ fun EasyHealthApp(context: Context) {
         )
     }
     if (showAppointmentDialog) {
-        AppointmentDialog(existing = editingAppointment, initialDate = appointmentInitialDate, initialStatus = if (appointmentSection == "지난 일정") "진료 완료" else "예정", onDismiss = { showAppointmentDialog = false; appointmentInitialDate = null },
+        AppointmentDialog(existing = editingAppointment, initialDate = appointmentInitialDate, initialStatus = if (appointmentSection == "지난 일정") "완료" else "예정", onDismiss = { showAppointmentDialog = false; appointmentInitialDate = null },
             onSave = { hospital, date, time, memo, status ->
                 val fmt = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).apply { isLenient = false }
                 val parsed = try { fmt.parse("$date $time") } catch (_: Exception) { null }
@@ -1455,7 +1480,7 @@ fun EasyHealthApp(context: Context) {
     appointmentDeleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { appointmentDeleteTarget = null },
-            title = { Text("병원 일정 삭제") },
+            title = { Text("일정 삭제") },
             text = { Text("${target.hospital} 일정(${target.date} ${target.time})을 삭제하시겠습니까? 삭제한 일정은 복구할 수 없습니다.") },
             confirmButton = {
                 TextButton(onClick = {
