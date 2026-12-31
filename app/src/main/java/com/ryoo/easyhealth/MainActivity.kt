@@ -538,8 +538,15 @@ fun EasyHealthApp(context: Context) {
                     val item = saved.optJSONObject(i) ?: continue
                     if (item.optString("address") != device.address) updated.put(item)
                 }
-                updated.put(JSONObject().put("name", device.name).put("address", device.address).put("model", model))
+                val registeredBluetoothDevice = JSONObject().put("name", device.name).put("address", device.address).put("model", model)
+                updated.put(registeredBluetoothDevice)
+                // Keep the in-memory device list in sync with SharedPreferences immediately.
+                // Previously only preferences were updated, so the connected meter did not appear
+                // in the currently open device list until the app was restarted.
+                savedBluetoothMeters.removeAll { it.optString("address") == device.address }
+                savedBluetoothMeters.add(registeredBluetoothDevice)
                 prefs.edit().putString("bluetooth_devices", updated.toString()).apply()
+                EasyHealthDiagnostics.record("블루투스 기기목록 즉시 갱신: 모델=$model, 주소=${device.address}")
                 showBluetoothSearch = false
                 showRegisterDeviceDialog = false
                 android.widget.Toast.makeText(context, "$model 연결 성공", android.widget.Toast.LENGTH_SHORT).show()
