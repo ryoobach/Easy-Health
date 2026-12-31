@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// 1.89: versioned build; retain current BLE device pairing and measurement-read diagnostics.
+// 1.90: next BLE measurement retrieval validation build for Omron HEM-7140T1 and CAS BFA-S12.
 
 // Build trigger: Easy Health 1.82 exercise duration validation and monthly workout totals.
 
