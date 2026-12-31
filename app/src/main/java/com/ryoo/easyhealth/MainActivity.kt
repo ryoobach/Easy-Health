@@ -527,6 +527,7 @@ fun EasyHealthApp(context: Context) {
                     normalizedName.contains("omron") || normalizedName.contains("hem") || normalizedName.contains("7140") -> "OMRON HEM-7140T1"
                     normalizedName.contains("caresens") -> "CareSens Dual"
                     normalizedName.contains("contour") -> "Contour Plus ONE"
+                    normalizedName.contains("my scale") || normalizedName.contains("scale") || normalizedName.contains("weight") || normalizedName.contains("cas") || normalizedName.contains("bfa") -> "체중계"
                     else -> device.name
                 }
                 if (!registeredDevices.contains(model)) registeredDevices.add(model)
