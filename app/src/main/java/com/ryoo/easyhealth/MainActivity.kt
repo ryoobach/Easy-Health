@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// 1.88: versioned build; retain current BLE device pairing and measurement-read diagnostics.
+// 1.89: versioned build; retain current BLE device pairing and measurement-read diagnostics.
 
 // Build trigger: Easy Health 1.82 exercise duration validation and monthly workout totals.
 
