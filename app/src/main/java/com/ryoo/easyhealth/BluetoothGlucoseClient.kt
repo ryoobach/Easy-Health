@@ -1,5 +1,7 @@
 package com.ryoo.easyhealth
 
+// Easy Health 1.86: discover CAS BFA-S12 and standard BLE body-scale advertisements.
+
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
