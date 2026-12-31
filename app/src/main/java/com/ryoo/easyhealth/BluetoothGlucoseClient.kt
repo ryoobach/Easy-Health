@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.87: recognize My Scale and complete the scale registration path.
+// Easy Health 1.90: capture BLE GATT structure and packet flow for Omron and CAS diagnostics.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
@@ -195,6 +195,15 @@ class BluetoothGlucoseClient(private val context: Context) {
                 handler.post { listener?.onError("측정기 데이터 서비스를 찾지 못했습니다.") }
                 return
             }
+            EasyHealthDiagnostics.record("BLE GATT discovery complete: device=" + activeDevice?.name + ", address=" + activeDevice?.address + ", services=" + g.services.size + ", status=" + status)
+            g.services.forEach { service ->
+                EasyHealthDiagnostics.record("BLE service: " + service.uuid)
+                service.characteristics.forEach { characteristic ->
+                    val p = characteristic.properties
+                    val flags = listOf("READ" to BluetoothGattCharacteristic.PROPERTY_READ, "WRITE" to BluetoothGattCharacteristic.PROPERTY_WRITE, "WRITE_NO_RESPONSE" to BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE, "NOTIFY" to BluetoothGattCharacteristic.PROPERTY_NOTIFY, "INDICATE" to BluetoothGattCharacteristic.PROPERTY_INDICATE).filter { (_, bit) -> (p and bit) != 0 }.joinToString { it.first }
+                    EasyHealthDiagnostics.record("BLE characteristic: service=" + service.uuid + ", characteristic=" + characteristic.uuid + ", properties=" + flags + ", descriptors=" + characteristic.descriptors.joinToString { it.uuid.toString() })
+                }
+            }
             val omronService = g.getService(OMRON_SERVICE)
             if (omronService != null) {
                 val profile = omronService.characteristics.joinToString { characteristic ->
@@ -240,6 +249,7 @@ class BluetoothGlucoseClient(private val context: Context) {
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            EasyHealthDiagnostics.record("BLE CCCD write: characteristic=" + descriptor.characteristic.uuid + ", status=" + status)
             if (status != BluetoothGatt.GATT_SUCCESS) return
             val c = descriptor.characteristic
             if (c.uuid == MEASUREMENT) measurementReady = true
@@ -256,6 +266,7 @@ class BluetoothGlucoseClient(private val context: Context) {
 
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             val bytes = characteristic.value ?: return
+            EasyHealthDiagnostics.record("BLE packet received: characteristic=" + characteristic.uuid + ", length=" + bytes.size + ", hex=" + bytes.take(64).joinToString("") { "%02X".format(it) })
             if (characteristic.uuid == MEASUREMENT) parseMeasurement(bytes)?.let { reading ->
                 synchronized(pending) {
                     pending.removeAll { it.sequence == reading.sequence }
@@ -283,8 +294,13 @@ class BluetoothGlucoseClient(private val context: Context) {
 
     private fun enableNotifications(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
         try {
-            g.setCharacteristicNotification(characteristic, true)
-            val descriptor = characteristic.getDescriptor(CCCD) ?: return
+            val localEnabled = g.setCharacteristicNotification(characteristic, true)
+            val descriptor = characteristic.getDescriptor(CCCD)
+            if (descriptor == null) {
+                EasyHealthDiagnostics.record("BLE notification unavailable: CCCD missing, characteristic=" + characteristic.uuid + ", localEnabled=" + localEnabled)
+                return
+            }
+            EasyHealthDiagnostics.record("BLE notification requested: characteristic=" + characteristic.uuid + ", localEnabled=" + localEnabled)
             descriptor.value = if (characteristic.uuid == RACP) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
             synchronized(descriptorQueue) { descriptorQueue.add(descriptor) }
             writeNextDescriptor(g)
