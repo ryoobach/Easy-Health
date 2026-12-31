@@ -19,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: easy-health-test-apk-v188
+  group: easy-health-test-apk-v189
   cancel-in-progress: false
 jobs:
   build-test:
@@ -68,8 +68,8 @@ jobs:
           echo "Version code: $VERSION_CODE"
           echo "Version name: $VERSION_NAME"
           test "$APP_ID" = "com.ryoo.easyhealth.test143"
-          test "$VERSION_CODE" = "88"
-          test "$VERSION_NAME" = "1.88"
+          test "$VERSION_CODE" = "89"
+          test "$VERSION_NAME" = "1.89"
           "$APK_ANALYZER" manifest print "$APK" | grep -F 'Easy Health'
       - name: Verify isolated test signature
         run: |
@@ -84,10 +84,10 @@ jobs:
           test "$APK_SHA" != "$EXPECTED_PRODUCTION_SHA"
       - name: Package test APK and installation guide
         run: |
-          mkdir -p "Easy-Health-1.88-Test"
-          cp app/build/outputs/apk/debug/app-debug.apk "Easy-Health-1.88-Test/Easy-Health-1.88-Test.apk"
-          printf "Easy Health 1.88 테스트 앱 설치 안내\\n\\n기존 Easy Health 정식 앱은 삭제하지 마세요.\\n이 APK는 별도 패키지 com.ryoo.easyhealth.test143로 설치되므로 정식 앱과 함께 설치됩니다.\\n기존 테스트 앱이 설치되어 있다면 같은 패키지와 기존 테스트 서명으로 업데이트됩니다.\\n테스트 앱의 데이터는 정식 앱과 공유되지 않습니다.\\n" > "Easy-Health-1.88-Test/설치안내.txt"
+          mkdir -p "Easy-Health-1.89-Test"
+          cp app/build/outputs/apk/debug/app-debug.apk "Easy-Health-1.89-Test/Easy-Health-1.89-Test.apk"
+          printf "Easy Health 1.89 테스트 앱 설치 안내\\n\\n기존 Easy Health 정식 앱은 삭제하지 마세요.\\n이 APK는 별도 패키지 com.ryoo.easyhealth.test143로 설치되므로 정식 앱과 함께 설치됩니다.\\n기존 테스트 앱이 설치되어 있다면 같은 패키지와 기존 테스트 서명으로 업데이트됩니다.\\n테스트 앱의 데이터는 정식 앱과 공유되지 않습니다.\\n" > "Easy-Health-1.89-Test/설치안내.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Easy-Health-1.88-Test
-          path: "Easy-Health-1.88-Test/*"
+          name: Easy-Health-1.89-Test
+          path: "Easy-Health-1.89-Test/*"
