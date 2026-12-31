@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.86: discover CAS BFA-S12 and standard BLE body-scale advertisements.
+// Easy Health 1.87: treat the advertised "My Scale" device as a scale during GATT discovery.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
@@ -214,7 +214,10 @@ class BluetoothGlucoseClient(private val context: Context) {
             }
             val weightScaleService = g.getService(WEIGHT_SCALE_SERVICE)
             val bodyCompositionService = g.getService(BODY_COMPOSITION_SERVICE)
-            if (weightScaleService != null || bodyCompositionService != null || activeDevice?.name?.contains("BFA", ignoreCase = true) == true || activeDevice?.name?.contains("CAS", ignoreCase = true) == true) {
+            if (weightScaleService != null || bodyCompositionService != null || activeDevice?.name?.let { name ->
+                    val normalized = name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                    normalized.contains("bfa") || normalized.contains("cas") || normalized.contains("myscale") || normalized.contains("weightscale") || normalized == "scale"
+                } == true) {
                 handler.post {
                     activeDevice?.let { listener?.onConnected(it) }
                     val services = listOfNotNull(weightScaleService?.uuid, bodyCompositionService?.uuid).joinToString()
