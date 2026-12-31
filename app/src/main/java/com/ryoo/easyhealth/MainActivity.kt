@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// 1.84: clean restart after clearing stalled Actions queue; preserve explicit device deletion and OMRON re-registration.
+// 1.88: versioned build; retain current BLE device pairing and measurement-read diagnostics.
 
 // Build trigger: Easy Health 1.82 exercise duration validation and monthly workout totals.
 
