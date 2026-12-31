@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.87: treat the advertised "My Scale" device as a scale during GATT discovery.
+// Easy Health 1.87: recognize My Scale and complete the scale registration path.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
