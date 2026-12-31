@@ -51,6 +51,8 @@ class BluetoothGlucoseClient(private val context: Context) {
     companion object {
         private val OMRON_SERVICE = UUID.fromString("0000fe4a-0000-1000-8000-00805f9b34fb")
         private val GLUCOSE_SERVICE = UUID.fromString("00001808-0000-1000-8000-00805f9b34fb")
+        private val WEIGHT_SCALE_SERVICE = UUID.fromString("0000181d-0000-1000-8000-00805f9b34fb")
+        private val BODY_COMPOSITION_SERVICE = UUID.fromString("0000181b-0000-1000-8000-00805f9b34fb")
         private val MEASUREMENT = UUID.fromString("00002a18-0000-1000-8000-00805f9b34fb")
         private val CONTEXT = UUID.fromString("00002a34-0000-1000-8000-00805f9b34fb")
         private val RACP = UUID.fromString("00002a52-0000-1000-8000-00805f9b34fb")
@@ -78,12 +80,17 @@ class BluetoothGlucoseClient(private val context: Context) {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device ?: return
-                val advertisedOmron = result.scanRecord?.serviceUuids?.any { it.uuid == OMRON_SERVICE } == true
+                val advertisedServices = result.scanRecord?.serviceUuids.orEmpty().map { it.uuid }
+                val advertisedOmron = OMRON_SERVICE in advertisedServices
+                val advertisedScale = WEIGHT_SCALE_SERVICE in advertisedServices || BODY_COMPOSITION_SERVICE in advertisedServices
                 val rawName = result.scanRecord?.deviceName ?: safeName(device)
-                val name = rawName?.takeIf { it.isNotBlank() } ?: if (advertisedOmron) "OMRON HEM-7140T1" else return
+                val name = rawName?.takeIf { it.isNotBlank() }
+                    ?: if (advertisedOmron) "OMRON HEM-7140T1"
+                    else if (advertisedScale) "CAS BFA-S12"
+                    else return
                 val normalized = name.lowercase()
-                if (!advertisedOmron && !normalized.contains("contour") && !normalized.contains("caresens") &&
-                    !normalized.contains("i-sens") && !normalized.contains("glucose") && !normalized.contains("omron")) return
+                val recognizedName = listOf("contour", "caresens", "i-sens", "glucose", "omron", "cas", "bfa", "scale", "weight", "body").any { normalized.contains(it) }
+                if (!advertisedOmron && !advertisedScale && !recognizedName) return
                 val candidate = MeterCandidate(name, device.address, device)
                 found[device.address] = candidate
                 handler.post { this@BluetoothGlucoseClient.listener?.onDevices(found.values.toList()) }
@@ -200,6 +207,16 @@ class BluetoothGlucoseClient(private val context: Context) {
                 handler.post {
                     activeDevice?.let { listener?.onConnected(it) }
                     listener?.onStatus("OMRON FE4A 전용 서비스 연결 확인. GATT 특성: $profile. 측정기록 읽기 프로토콜은 별도 검증이 필요합니다.")
+                }
+                return
+            }
+            val weightScaleService = g.getService(WEIGHT_SCALE_SERVICE)
+            val bodyCompositionService = g.getService(BODY_COMPOSITION_SERVICE)
+            if (weightScaleService != null || bodyCompositionService != null || activeDevice?.name?.contains("BFA", ignoreCase = true) == true || activeDevice?.name?.contains("CAS", ignoreCase = true) == true) {
+                handler.post {
+                    activeDevice?.let { listener?.onConnected(it) }
+                    val services = listOfNotNull(weightScaleService?.uuid, bodyCompositionService?.uuid).joinToString()
+                    listener?.onStatus("체중계 연결 확인. 제공 서비스: $services")
                 }
                 return
             }
