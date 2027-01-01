@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.93: indication-aware blood pressure, weight parsing, and GATT diagnostics.
+// Easy Health 1.93: indication-aware blood pressure, weight parsing, and serialized GATT operations.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
@@ -49,6 +49,7 @@ class BluetoothGlucoseClient(private val context: Context) {
     private var contextReady = false
     private var racpReady = false
     private var requestedRecords = false
+    private var timeSyncPending = false
 
     companion object {
         private val OMRON_SERVICE = UUID.fromString("0000fe4a-0000-1000-8000-00805f9b34fb")
@@ -147,6 +148,7 @@ class BluetoothGlucoseClient(private val context: Context) {
         contextReady = false
         racpReady = false
         requestedRecords = false
+        timeSyncPending = false
         try {
             listener.onStatus("${candidate.name} 연결 중입니다.")
             if (candidate.device.bondState != BluetoothDevice.BOND_BONDED) {
@@ -218,7 +220,7 @@ class BluetoothGlucoseClient(private val context: Context) {
                     listener?.onStatus("표준 혈압 서비스(1810)를 확인했습니다. 혈압 측정값 수신을 기다립니다.")
                 }
                 enableNotifications(g, bloodPressureMeasurement)
-                syncCurrentTime(g)
+                requestCurrentTimeSync(g)
                 return
             }
             val omronService = g.getService(OMRON_SERVICE)
@@ -240,7 +242,7 @@ class BluetoothGlucoseClient(private val context: Context) {
                     enableSupportedUpdates(g, characteristic)
                     if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) readCharacteristic(g, characteristic)
                 }
-                syncCurrentTime(g)
+                requestCurrentTimeSync(g)
                 return
             }
             val weightScaleService = g.getService(WEIGHT_SCALE_SERVICE)
@@ -265,7 +267,7 @@ class BluetoothGlucoseClient(private val context: Context) {
                         enableSupportedUpdates(g, characteristic)
                         if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) readCharacteristic(g, characteristic)
                     }
-                syncCurrentTime(g)
+                requestCurrentTimeSync(g)
                 return
             }
             val service = g.getService(GLUCOSE_SERVICE)
@@ -284,13 +286,16 @@ class BluetoothGlucoseClient(private val context: Context) {
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             EasyHealthDiagnostics.record("BLE CCCD write: characteristic=" + descriptor.characteristic.uuid + ", status=" + status)
-            if (status != BluetoothGatt.GATT_SUCCESS) return
-            val c = descriptor.characteristic
-            if (c.uuid == MEASUREMENT) measurementReady = true
-            if (c.uuid == CONTEXT) contextReady = true
-            if (c.uuid == RACP) racpReady = true
             descriptorWriting = false
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                val c = descriptor.characteristic
+                if (c.uuid == MEASUREMENT) measurementReady = true
+                if (c.uuid == CONTEXT) contextReady = true
+                if (c.uuid == RACP) racpReady = true
+            }
             writeNextDescriptor(g)
+            runPendingTimeSync(g)
+            if (status != BluetoothGatt.GATT_SUCCESS) return
             if (measurementReady && racpReady && (serviceHasContext(g).not() || contextReady) && !requestedRecords) {
                 requestedRecords = true
                 handler.post { listener?.onStatus("저장된 측정 기록을 요청했습니다.") }
@@ -375,7 +380,7 @@ class BluetoothGlucoseClient(private val context: Context) {
             }
             val indication = supportsIndication && (!supportsNotification || characteristic.uuid == BLOOD_PRESSURE_MEASUREMENT || characteristic.uuid == RACP)
             val mode = if (indication) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            EasyHealthDiagnostics.record("BLE update requested: characteristic=" + characteristic.uuid + ", mode=" + if (indication) "INDICATE" else "NOTIFY" + ", localEnabled=" + localEnabled)
+            EasyHealthDiagnostics.record("BLE update requested: characteristic=" + characteristic.uuid + ", mode=" + (if (indication) "INDICATE" else "NOTIFY") + ", localEnabled=" + localEnabled)
             descriptor.value = mode
             synchronized(descriptorQueue) { descriptorQueue.add(descriptor) }
             writeNextDescriptor(g)
@@ -398,6 +403,17 @@ class BluetoothGlucoseClient(private val context: Context) {
         } catch (e: Exception) {
             EasyHealthDiagnostics.record("BLE characteristic read failed: " + characteristic.uuid + ", error=" + (e.message ?: e.javaClass.simpleName))
         }
+    }
+
+    private fun requestCurrentTimeSync(g: BluetoothGatt) {
+        timeSyncPending = true
+        runPendingTimeSync(g)
+    }
+
+    private fun runPendingTimeSync(g: BluetoothGatt) {
+        if (!timeSyncPending || descriptorWriting || synchronized(descriptorQueue) { descriptorQueue.isNotEmpty() }) return
+        timeSyncPending = false
+        syncCurrentTime(g)
     }
 
     private fun syncCurrentTime(g: BluetoothGatt) {
