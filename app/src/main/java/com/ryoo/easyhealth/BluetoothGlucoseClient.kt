@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.91: standard Bluetooth Blood Pressure Measurement support and BLE diagnostics.
+// Easy Health 1.91: standard Bluetooth Blood Pressure Measurement support and BLE diagnostics; build 1.92.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
