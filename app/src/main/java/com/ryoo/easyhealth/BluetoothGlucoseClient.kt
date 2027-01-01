@@ -257,7 +257,9 @@ class BluetoothGlucoseClient(private val context: Context) {
                 weightScaleService?.getCharacteristic(WEIGHT_MEASUREMENT)?.let { enableNotifications(g, it) }
                 bodyCompositionService?.getCharacteristic(BODY_COMPOSITION_MEASUREMENT)?.let { enableNotifications(g, it) }
                 // CAS 기기가 표준 181D/181B 이외의 특성을 제공하는 경우에도 실제 수신 패킷을 진단 로그에 남깁니다.
-                listOfNotNull(weightScaleService, bodyCompositionService).flatMap { it.characteristics }
+                val isCasScale = activeDevice?.name?.lowercase()?.let { it.contains("cas") || it.contains("bfa") || it.contains("scale") } == true
+                val candidateServices = if (isCasScale) g.services else listOfNotNull(weightScaleService, bodyCompositionService)
+                candidateServices.flatMap { it.characteristics }
                     .filter { it.uuid != WEIGHT_MEASUREMENT && it.uuid != BODY_COMPOSITION_MEASUREMENT }
                     .forEach { characteristic ->
                         enableSupportedUpdates(g, characteristic)
@@ -296,7 +298,17 @@ class BluetoothGlucoseClient(private val context: Context) {
             }
         }
 
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            val value = characteristic.value ?: byteArrayOf()
+            recordCharacteristicRead(characteristic, value, status)
+        }
+
         override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            recordCharacteristicRead(characteristic, value, status)
+        }
+
+        private fun recordCharacteristicRead(characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
             EasyHealthDiagnostics.record("BLE characteristic read: service=" + characteristic.service.uuid + ", characteristic=" + characteristic.uuid + ", status=" + status + ", length=" + value.size + ", hex=" + value.take(64).joinToString("") { "%02X".format(it) })
             if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == WEIGHT_MEASUREMENT) {
                 parseWeightMeasurement(value)?.let { reading -> handler.post { listener?.onReadings(listOf(reading)); listener?.onStatus("체중 측정값을 읽었습니다.") } }
