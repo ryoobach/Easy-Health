@@ -29,3 +29,12 @@
 - Limitation: measurement-history command/response protocol is not yet verified; SYS/DIA/pulse import is not claimed as complete.
 - Package: isolated test application `com.ryoo.easyhealth.test143`; production package/signing identity unchanged.
 - Build result: pending GitHub Actions.
+
+
+## v1.93 — 2027-01-01
+- Base commit: e2e2816f08510f3707e3c139e343ca637605118b (Easy Health 1.92).
+- Implementation commit: 2224c2c2da2f854bac6efeb7a7746a7b78e1bc63.
+- Changes: use Indication for 0x2A35 when supported; inspect and subscribe to custom Omron/CAS GATT characteristics; request Current Time Service synchronization when writable; parse standard Weight Measurement 0x2A9D SFLOAT into kg; log read/write/notify/indicate payloads.
+- Existing Contour Plus glucose service path retained.
+- Build: GitHub Actions run 53074635422 (run #144), pending at log entry creation.
+- Device verification: pending actual HEM-7140T1 and CAS BFA-S12 readings.
