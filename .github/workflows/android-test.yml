@@ -41,11 +41,11 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: easy-health-test-signing-key-v1
-      - name: Create initial test signing key when no cached key exists
+      - name: Require the established test signing key
         if: steps.test-signing-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Easy Health Test, OU=Android, O=Ryoo, L=Jeongeup, ST=Jeollabuk-do, C=KR"
+          echo "ERROR: established Easy Health test signing key cache was not restored."
+          exit 1
       - name: Record test signing certificate
         run: |
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA256:'
