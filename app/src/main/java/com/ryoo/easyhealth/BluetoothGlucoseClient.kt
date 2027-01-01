@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.90: capture BLE GATT structure and packet flow for Omron and CAS diagnostics.
+// Easy Health 1.91: standard Bluetooth Blood Pressure Measurement support and BLE diagnostics.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
@@ -52,6 +52,8 @@ class BluetoothGlucoseClient(private val context: Context) {
 
     companion object {
         private val OMRON_SERVICE = UUID.fromString("0000fe4a-0000-1000-8000-00805f9b34fb")
+        private val BLOOD_PRESSURE_SERVICE = UUID.fromString("00001810-0000-1000-8000-00805f9b34fb")
+        private val BLOOD_PRESSURE_MEASUREMENT = UUID.fromString("00002a35-0000-1000-8000-00805f9b34fb")
         private val GLUCOSE_SERVICE = UUID.fromString("00001808-0000-1000-8000-00805f9b34fb")
         private val WEIGHT_SCALE_SERVICE = UUID.fromString("0000181d-0000-1000-8000-00805f9b34fb")
         private val BODY_COMPOSITION_SERVICE = UUID.fromString("0000181b-0000-1000-8000-00805f9b34fb")
@@ -204,6 +206,16 @@ class BluetoothGlucoseClient(private val context: Context) {
                     EasyHealthDiagnostics.record("BLE characteristic: service=" + service.uuid + ", characteristic=" + characteristic.uuid + ", properties=" + flags + ", descriptors=" + characteristic.descriptors.joinToString { it.uuid.toString() })
                 }
             }
+            val bloodPressureService = g.getService(BLOOD_PRESSURE_SERVICE)
+            val bloodPressureMeasurement = bloodPressureService?.getCharacteristic(BLOOD_PRESSURE_MEASUREMENT)
+            if (bloodPressureMeasurement != null) {
+                handler.post {
+                    activeDevice?.let { listener?.onConnected(it) }
+                    listener?.onStatus("표준 혈압 서비스(1810)를 확인했습니다. 혈압 측정값 수신을 기다립니다.")
+                }
+                enableNotifications(g, bloodPressureMeasurement)
+                return
+            }
             val omronService = g.getService(OMRON_SERVICE)
             if (omronService != null) {
                 val profile = omronService.characteristics.joinToString { characteristic ->
@@ -267,7 +279,14 @@ class BluetoothGlucoseClient(private val context: Context) {
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             val bytes = characteristic.value ?: return
             EasyHealthDiagnostics.record("BLE packet received: characteristic=" + characteristic.uuid + ", length=" + bytes.size + ", hex=" + bytes.take(64).joinToString("") { "%02X".format(it) })
-            if (characteristic.uuid == MEASUREMENT) parseMeasurement(bytes)?.let { reading ->
+            if (characteristic.uuid == BLOOD_PRESSURE_MEASUREMENT) {
+                parseBloodPressure(bytes)?.let { reading ->
+                    handler.post {
+                        listener?.onReadings(listOf(reading))
+                        listener?.onStatus("혈압 측정값을 수신했습니다.")
+                    }
+                }
+            } else if (characteristic.uuid == MEASUREMENT) parseMeasurement(bytes)?.let { reading ->
                 synchronized(pending) {
                     pending.removeAll { it.sequence == reading.sequence }
                     pending.add(if (ketoneSequences.contains(reading.sequence)) reading.copy(type = "케톤", value = (reading.value.toDoubleOrNull()?.div(10.0)?.toString() ?: reading.value)) else reading)
@@ -329,6 +348,28 @@ class BluetoothGlucoseClient(private val context: Context) {
 
     private fun serviceHasContext(g: BluetoothGatt): Boolean =
         g.getService(GLUCOSE_SERVICE)?.getCharacteristic(CONTEXT) != null
+
+    // Bluetooth SIG Blood Pressure Measurement (0x2A35).
+    private fun parseBloodPressure(b: ByteArray): MeterReading? {
+        if (b.size < 7) return null
+        return try {
+            var p = 0
+            val flags = b[p++].toInt() and 0xff
+            val systolicRaw = sfloat(b[p], b[p + 1]); p += 2
+            val diastolicRaw = sfloat(b[p], b[p + 1]); p += 2
+            sfloat(b[p], b[p + 1]); p += 2 // mean arterial pressure
+            val factor = if ((flags and 0x01) != 0) 1.0 else 7.50062
+            val systolic = (systolicRaw * factor).toInt()
+            val diastolic = (diastolicRaw * factor).toInt()
+            if ((flags and 0x02) != 0) p += 7 // timestamp
+            var pulse: Int? = null
+            if ((flags and 0x04) != 0) { pulse = sfloat(b[p], b[p + 1]).toInt(); p += 2 }
+            if ((flags and 0x08) != 0) p += 1 // user id
+            if ((flags and 0x10) != 0) p += 2 // measurement status
+            val value = if (pulse != null) "$systolic/$diastolic/$pulse" else "$systolic/$diastolic"
+            MeterReading("혈압", value, System.currentTimeMillis(), (System.nanoTime() and 0x7fffffff).toInt())
+        } catch (_: Exception) { null }
+    }
 
     private fun parseMeasurement(b: ByteArray): MeterReading? {
         if (b.size < 12) return null
