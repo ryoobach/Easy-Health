@@ -531,8 +531,16 @@ fun EasyHealthApp(context: Context) {
                     else -> device.name
                 }
                 if (!registeredDevices.contains(model)) registeredDevices.add(model)
-                EasyHealthDiagnostics.record("측정기 등록: 모델=${model}, 검색 이름=${device.name}")
-                prefs.edit().putString("registered_devices", JSONArray(registeredDevices).toString()).apply()
+                // Connected BP/scale devices must also be enabled so their imported readings
+                // are visible in the health dashboard and report screens.
+                if (model == "OMRON HEM-7140T1" || model == "체중계") {
+                    if (!enabledDevices.contains(model)) enabledDevices.add(model)
+                }
+                EasyHealthDiagnostics.record("측정기 등록: 모델=${model}, 검색 이름=${device.name}, enabled=${enabledDevices.contains(model)}")
+                prefs.edit()
+                    .putString("registered_devices", JSONArray(registeredDevices).toString())
+                    .putString("enabled_devices", JSONArray(enabledDevices).toString())
+                    .apply()
                 val saved = JSONArray(prefs.getString("bluetooth_devices", "[]") ?: "[]")
                 val updated = JSONArray()
                 for (i in 0 until saved.length()) {
