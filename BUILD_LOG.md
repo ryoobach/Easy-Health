@@ -38,3 +38,12 @@
 - Existing Contour Plus glucose service path retained.
 - Build: GitHub Actions run 53074635422 (run #144), pending at log entry creation.
 - Device verification: pending actual HEM-7140T1 and CAS BFA-S12 readings.
+
+
+## v1.94 — 2027-01-01
+- User validation: 1.93 still did not show blood pressure/weight readings in the UI.
+- Root cause found in MainActivity: a successfully connected OMRON/scale was added to registered_devices but not enabled_devices; dashboard cards are filtered by both lists.
+- Fix: automatically enable and persist OMRON HEM-7140T1 and scale display categories on connection.
+- BLE fix: handle Android 13+ onCharacteristicChanged callback with the value payload; correct the standard blood pressure kPa/mmHg flag conversion.
+- Version: versionCode 94 / versionName 1.94; isolated test applicationId remains com.ryoo.easyhealth.test143; existing cached test signing key required.
+- Build status: triggered by MainActivity source update; awaiting Actions result and artifact verification.
