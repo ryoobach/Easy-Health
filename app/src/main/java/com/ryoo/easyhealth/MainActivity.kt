@@ -76,7 +76,7 @@ import java.util.concurrent.Executors
 import android.os.Handler
 import android.os.Looper
 
-private object EasyHealthDiagnostics {
+internal object EasyHealthDiagnostics {
     private val events = java.util.Collections.synchronizedList(mutableListOf<String>())
     private val executor = Executors.newSingleThreadExecutor()
 
