@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.91: standard Bluetooth Blood Pressure Measurement support and BLE diagnostics; build 1.92.
+// Easy Health 1.93: indication-aware blood pressure, weight parsing, and GATT diagnostics.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
@@ -57,6 +57,10 @@ class BluetoothGlucoseClient(private val context: Context) {
         private val GLUCOSE_SERVICE = UUID.fromString("00001808-0000-1000-8000-00805f9b34fb")
         private val WEIGHT_SCALE_SERVICE = UUID.fromString("0000181d-0000-1000-8000-00805f9b34fb")
         private val BODY_COMPOSITION_SERVICE = UUID.fromString("0000181b-0000-1000-8000-00805f9b34fb")
+        private val WEIGHT_MEASUREMENT = UUID.fromString("00002a9d-0000-1000-8000-00805f9b34fb")
+        private val BODY_COMPOSITION_MEASUREMENT = UUID.fromString("00002a9c-0000-1000-8000-00805f9b34fb")
+        private val CURRENT_TIME_SERVICE = UUID.fromString("00001805-0000-1000-8000-00805f9b34fb")
+        private val CURRENT_TIME = UUID.fromString("00002a2b-0000-1000-8000-00805f9b34fb")
         private val MEASUREMENT = UUID.fromString("00002a18-0000-1000-8000-00805f9b34fb")
         private val CONTEXT = UUID.fromString("00002a34-0000-1000-8000-00805f9b34fb")
         private val RACP = UUID.fromString("00002a52-0000-1000-8000-00805f9b34fb")
@@ -214,6 +218,7 @@ class BluetoothGlucoseClient(private val context: Context) {
                     listener?.onStatus("표준 혈압 서비스(1810)를 확인했습니다. 혈압 측정값 수신을 기다립니다.")
                 }
                 enableNotifications(g, bloodPressureMeasurement)
+                syncCurrentTime(g)
                 return
             }
             val omronService = g.getService(OMRON_SERVICE)
@@ -229,8 +234,13 @@ class BluetoothGlucoseClient(private val context: Context) {
                 }
                 handler.post {
                     activeDevice?.let { listener?.onConnected(it) }
-                    listener?.onStatus("OMRON FE4A 전용 서비스 연결 확인. GATT 특성: $profile. 측정기록 읽기 프로토콜은 별도 검증이 필요합니다.")
+                    listener?.onStatus("OMRON FE4A 전용 서비스 연결 확인. 특성 수신을 준비합니다. 기록 프로토콜은 실제 패킷 확인 후 적용합니다.")
                 }
+                omronService.characteristics.forEach { characteristic ->
+                    enableSupportedUpdates(g, characteristic)
+                    if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) readCharacteristic(g, characteristic)
+                }
+                syncCurrentTime(g)
                 return
             }
             val weightScaleService = g.getService(WEIGHT_SCALE_SERVICE)
@@ -242,8 +252,18 @@ class BluetoothGlucoseClient(private val context: Context) {
                 handler.post {
                     activeDevice?.let { listener?.onConnected(it) }
                     val services = listOfNotNull(weightScaleService?.uuid, bodyCompositionService?.uuid).joinToString()
-                    listener?.onStatus("체중계 연결 확인. 제공 서비스: $services")
+                    listener?.onStatus("체중계 GATT 확인. 측정 특성 구독 및 수신 대기 중입니다. 서비스: $services")
                 }
+                weightScaleService?.getCharacteristic(WEIGHT_MEASUREMENT)?.let { enableNotifications(g, it) }
+                bodyCompositionService?.getCharacteristic(BODY_COMPOSITION_MEASUREMENT)?.let { enableNotifications(g, it) }
+                // CAS 기기가 표준 181D/181B 이외의 특성을 제공하는 경우에도 실제 수신 패킷을 진단 로그에 남깁니다.
+                listOfNotNull(weightScaleService, bodyCompositionService).flatMap { it.characteristics }
+                    .filter { it.uuid != WEIGHT_MEASUREMENT && it.uuid != BODY_COMPOSITION_MEASUREMENT }
+                    .forEach { characteristic ->
+                        enableSupportedUpdates(g, characteristic)
+                        if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0) readCharacteristic(g, characteristic)
+                    }
+                syncCurrentTime(g)
                 return
             }
             val service = g.getService(GLUCOSE_SERVICE)
@@ -276,10 +296,25 @@ class BluetoothGlucoseClient(private val context: Context) {
             }
         }
 
+        override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            EasyHealthDiagnostics.record("BLE characteristic read: service=" + characteristic.service.uuid + ", characteristic=" + characteristic.uuid + ", status=" + status + ", length=" + value.size + ", hex=" + value.take(64).joinToString("") { "%02X".format(it) })
+            if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == WEIGHT_MEASUREMENT) {
+                parseWeightMeasurement(value)?.let { reading -> handler.post { listener?.onReadings(listOf(reading)); listener?.onStatus("체중 측정값을 읽었습니다.") } }
+            }
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            EasyHealthDiagnostics.record("BLE characteristic write: service=" + characteristic.service.uuid + ", characteristic=" + characteristic.uuid + ", status=" + status)
+        }
+
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             val bytes = characteristic.value ?: return
-            EasyHealthDiagnostics.record("BLE packet received: characteristic=" + characteristic.uuid + ", length=" + bytes.size + ", hex=" + bytes.take(64).joinToString("") { "%02X".format(it) })
-            if (characteristic.uuid == BLOOD_PRESSURE_MEASUREMENT) {
+            EasyHealthDiagnostics.record("BLE packet received: service=" + characteristic.service.uuid + ", characteristic=" + characteristic.uuid + ", length=" + bytes.size + ", hex=" + bytes.take(64).joinToString("") { "%02X".format(it) })
+            if (characteristic.uuid == WEIGHT_MEASUREMENT) {
+                parseWeightMeasurement(bytes)?.let { reading -> handler.post { listener?.onReadings(listOf(reading)); listener?.onStatus("체중 측정값을 수신했습니다.") } }
+            } else if (characteristic.uuid == BODY_COMPOSITION_MEASUREMENT) {
+                EasyHealthDiagnostics.record("BLE body composition payload captured; raw=" + bytes.joinToString("") { "%02X".format(it) })
+            } else if (characteristic.uuid == BLOOD_PRESSURE_MEASUREMENT) {
                 parseBloodPressure(bytes)?.let { reading ->
                     handler.post {
                         listener?.onReadings(listOf(reading))
@@ -313,17 +348,94 @@ class BluetoothGlucoseClient(private val context: Context) {
 
     private fun enableNotifications(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
         try {
+            val properties = characteristic.properties
+            val supportsIndication = (properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+            val supportsNotification = (properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+            if (!supportsIndication && !supportsNotification) {
+                EasyHealthDiagnostics.record("BLE update unsupported: characteristic=" + characteristic.uuid + ", properties=" + properties)
+                return
+            }
             val localEnabled = g.setCharacteristicNotification(characteristic, true)
             val descriptor = characteristic.getDescriptor(CCCD)
             if (descriptor == null) {
-                EasyHealthDiagnostics.record("BLE notification unavailable: CCCD missing, characteristic=" + characteristic.uuid + ", localEnabled=" + localEnabled)
+                EasyHealthDiagnostics.record("BLE update unavailable: CCCD missing, characteristic=" + characteristic.uuid + ", localEnabled=" + localEnabled)
                 return
             }
-            EasyHealthDiagnostics.record("BLE notification requested: characteristic=" + characteristic.uuid + ", localEnabled=" + localEnabled)
-            descriptor.value = if (characteristic.uuid == RACP) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            val indication = supportsIndication && (!supportsNotification || characteristic.uuid == BLOOD_PRESSURE_MEASUREMENT || characteristic.uuid == RACP)
+            val mode = if (indication) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            EasyHealthDiagnostics.record("BLE update requested: characteristic=" + characteristic.uuid + ", mode=" + if (indication) "INDICATE" else "NOTIFY" + ", localEnabled=" + localEnabled)
+            descriptor.value = mode
             synchronized(descriptorQueue) { descriptorQueue.add(descriptor) }
             writeNextDescriptor(g)
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            EasyHealthDiagnostics.record("BLE update setup failed: characteristic=" + characteristic.uuid + ", error=" + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    private fun enableSupportedUpdates(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        val p = characteristic.properties
+        if ((p and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
+            enableNotifications(g, characteristic)
+        else EasyHealthDiagnostics.record("BLE custom characteristic has no update property: " + characteristic.uuid + ", properties=" + p)
+    }
+
+    private fun readCharacteristic(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        try {
+            val started = g.readCharacteristic(characteristic)
+            EasyHealthDiagnostics.record("BLE characteristic read requested: " + characteristic.uuid + ", started=" + started)
+        } catch (e: Exception) {
+            EasyHealthDiagnostics.record("BLE characteristic read failed: " + characteristic.uuid + ", error=" + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    private fun syncCurrentTime(g: BluetoothGatt) {
+        try {
+            val c = g.getService(CURRENT_TIME_SERVICE)?.getCharacteristic(CURRENT_TIME) ?: return
+            val p = c.properties
+            if ((p and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) == 0) {
+                EasyHealthDiagnostics.record("BLE current time characteristic is not writable: " + c.uuid + ", properties=" + p)
+                return
+            }
+            val now = java.util.Calendar.getInstance()
+            val year = now.get(java.util.Calendar.YEAR)
+            val bytes = byteArrayOf(
+                (year and 0xff).toByte(), ((year shr 8) and 0xff).toByte(),
+                (now.get(java.util.Calendar.MONTH) + 1).toByte(),
+                now.get(java.util.Calendar.DAY_OF_MONTH).toByte(),
+                now.get(java.util.Calendar.HOUR_OF_DAY).toByte(),
+                now.get(java.util.Calendar.MINUTE).toByte(),
+                now.get(java.util.Calendar.SECOND).toByte(),
+                ((now.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7 + 1).toByte(),
+                0, 0
+            )
+            c.writeType = if ((p and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0)
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            c.value = bytes
+            val started = g.writeCharacteristic(c)
+            EasyHealthDiagnostics.record("BLE current time sync requested: started=" + started + ", payload=" + bytes.joinToString("") { "%02X".format(it) })
+        } catch (e: Exception) {
+            EasyHealthDiagnostics.record("BLE current time sync failed: " + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    private fun parseWeightMeasurement(b: ByteArray): MeterReading? {
+        if (b.size < 3) {
+            EasyHealthDiagnostics.record("BLE weight packet too short: " + b.size)
+            return null
+        }
+        return try {
+            val flags = b[0].toInt() and 0xff
+            val raw = sfloat(b[1], b[2])
+            val kg = if ((flags and 0x01) != 0) raw * 0.45359237 else raw
+            if (!kg.isFinite() || kg <= 0.0 || kg > 500.0) {
+                EasyHealthDiagnostics.record("BLE weight packet rejected: flags=" + flags + ", raw=" + raw)
+                return null
+            }
+            MeterReading("체중", String.format(java.util.Locale.US, "%.2f", kg), System.currentTimeMillis(), (System.nanoTime() and 0x7fffffff).toInt())
+        } catch (e: Exception) {
+            EasyHealthDiagnostics.record("BLE weight parse failed: " + (e.message ?: e.javaClass.simpleName))
+            null
+        }
     }
 
     private fun writeNextDescriptor(g: BluetoothGatt) {
