@@ -1,5 +1,5 @@
-// Easy Health test build 1.93
-// Build verification expects versionCode 93 and versionName 1.93.
+// Easy Health test build 1.94
+// Build verification expects versionCode 93 and versionName 1.94.
 import java.time.LocalDate
 
 plugins {
@@ -15,9 +15,9 @@ android {
         applicationId = if (testApp) "com.ryoo.easyhealth.test143" else "com.ryoo.easyhealth"
         minSdk = 26
         targetSdk = 35
-        versionCode = 93
-        versionName = "1.93"
-        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.93 TEST" else "Easy Health"
+        versionCode = 94
+        versionName = "1.94"
+        manifestPlaceholders["appLabel"] = if (testApp) "Easy Health 1.94 TEST" else "Easy Health"
         buildConfigField("String", "BUILD_DATE", "\"\u0024{LocalDate.now()}\"")
     }
     signingConfigs {
