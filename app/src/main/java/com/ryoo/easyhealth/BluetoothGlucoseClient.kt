@@ -324,8 +324,16 @@ class BluetoothGlucoseClient(private val context: Context) {
             EasyHealthDiagnostics.record("BLE characteristic write: service=" + characteristic.service.uuid + ", characteristic=" + characteristic.uuid + ", status=" + status)
         }
 
+        @Deprecated("Use the API 33 value callback")
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            val bytes = characteristic.value ?: return
+            handleCharacteristicChanged(characteristic, characteristic.value ?: return)
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            handleCharacteristicChanged(characteristic, value)
+        }
+
+        private fun handleCharacteristicChanged(characteristic: BluetoothGattCharacteristic, bytes: ByteArray) {
             EasyHealthDiagnostics.record("BLE packet received: service=" + characteristic.service.uuid + ", characteristic=" + characteristic.uuid + ", length=" + bytes.size + ", hex=" + bytes.take(64).joinToString("") { "%02X".format(it) })
             if (characteristic.uuid == WEIGHT_MEASUREMENT) {
                 parseWeightMeasurement(bytes)?.let { reading -> handler.post { listener?.onReadings(listOf(reading)); listener?.onStatus("체중 측정값을 수신했습니다.") } }
@@ -498,7 +506,7 @@ class BluetoothGlucoseClient(private val context: Context) {
             val systolicRaw = sfloat(b[p], b[p + 1]); p += 2
             val diastolicRaw = sfloat(b[p], b[p + 1]); p += 2
             sfloat(b[p], b[p + 1]); p += 2 // mean arterial pressure
-            val factor = if ((flags and 0x01) != 0) 1.0 else 7.50062
+            val factor = if ((flags and 0x01) != 0) 7.50062 else 1.0
             val systolic = (systolicRaw * factor).toInt()
             val diastolic = (diastolicRaw * factor).toInt()
             if ((flags and 0x02) != 0) p += 7 // timestamp
