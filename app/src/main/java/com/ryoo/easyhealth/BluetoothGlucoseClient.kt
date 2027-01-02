@@ -1,6 +1,6 @@
 package com.ryoo.easyhealth
 
-// Easy Health 1.93: indication-aware blood pressure, weight parsing, and serialized GATT operations.
+// Easy Health 1.95: indication-aware blood pressure, weight parsing, and serialized GATT diagnostics.
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
